@@ -113,7 +113,8 @@ require __DIR__ . '/inc/header.php';
 
     <?php if (isset($erreurs['csrf'])): ?><div class="alerte alerte--erreur" role="alert"><?= e($erreurs['csrf']) ?></div><?php endif; ?>
     <?php if ($erreurs && !isset($erreurs['csrf'])): ?>
-      <div class="alerte alerte--erreur" role="alert"><strong>Quelques informations sont manquantes ou incorrectes.</strong> Merci de vérifier les champs signalés.</div>
+      <div class="alerte alerte--erreur" role="alert"><strong>Quelques informations sont manquantes ou incorrectes.</strong> Merci de vérifier les champs signalés :
+        <ul><?php foreach ($erreurs as $msg): ?><li><?= e((string) $msg) ?></li><?php endforeach; ?></ul></div>
     <?php endif; ?>
 
     <form class="formulaire" method="post" enctype="multipart/form-data" novalidate>
