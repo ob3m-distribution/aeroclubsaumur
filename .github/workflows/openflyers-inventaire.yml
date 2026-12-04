@@ -1,0 +1,57 @@
+name: Inventaire OpenFlyers
+
+# Lancement manuel uniquement. Lit ce que l'API OpenFlyers du club laisse
+# voir (lecture seule) et liste, pour chaque rapport, ses colonnes et son
+# nombre de lignes, sans jamais afficher leur contenu. Voir openflyers_ci.py.
+
+on:
+  workflow_dispatch:
+    inputs:
+      generiques:
+        description: "Numéros des rapports de la bibliothèque à essayer (ex. 1-300)"
+        required: false
+        default: "1-300"
+      personnalises:
+        description: "Numéros des rapports personnalisés du club à essayer (ex. 1-60)"
+        required: false
+        default: "1-60"
+
+permissions:
+  contents: read
+
+jobs:
+  inventaire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installer les dépendances
+        run: pip install requests cryptography
+
+      - name: Interroger l'API OpenFlyers
+        env:
+          OF_PLATEFORME: aeroclub-saumur
+          OF_CLIENT_ID: ${{ secrets.OF_CLIENT_ID }}
+          OF_CLIENT_SECRET: ${{ secrets.OF_CLIENT_SECRET }}
+          OF_AUTH_CERT: ${{ secrets.OF_AUTH_CERT }}
+          OF_AUTH_KEY: ${{ secrets.OF_AUTH_KEY }}
+          OF_SIGN_CERT: ${{ secrets.OF_SIGN_CERT }}
+          OF_SIGN_KEY: ${{ secrets.OF_SIGN_KEY }}
+          OF_CA_CERT: ${{ secrets.OF_CA_CERT }}
+          OF_GENERIQUES: ${{ inputs.generiques }}
+          OF_PERSONNALISES: ${{ inputs.personnalises }}
+        run: python openflyers_ci.py
+
+      - name: Garder l'inventaire (30 jours)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: inventaire-openflyers
+          path: inventaire-openflyers.md
+          retention-days: 30
+          if-no-files-found: ignore
