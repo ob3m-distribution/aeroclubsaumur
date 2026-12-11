@@ -37,6 +37,7 @@ import tempfile
 import time
 from urllib.parse import urlencode, urlsplit
 
+import certifi
 import requests
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -72,7 +73,12 @@ def fichier_pem(nom):
 
 
 AUTH = (fichier_pem("OF_AUTH_CERT"), fichier_pem("OF_AUTH_KEY"))
-CA = fichier_pem("OF_CA_CERT")
+# Le serveur présente un certificat public : on garde les autorités
+# habituelles (certifi) et on y ajoute celle d'OpenFlyers, comme le
+# recommande la doc (ajout au magasin système, pas remplacement).
+CA = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False).name
+with open(CA, "w") as f:
+    f.write(open(certifi.where()).read() + "\n" + open(fichier_pem("OF_CA_CERT")).read())
 with open(fichier_pem("OF_SIGN_KEY"), "rb") as f:
     CLE_SIGNATURE = serialization.load_pem_private_key(f.read(), password=None)
 with open(fichier_pem("OF_SIGN_CERT"), "rb") as f:
