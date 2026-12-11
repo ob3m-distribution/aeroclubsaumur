@@ -5,6 +5,11 @@ name: Inventaire OpenFlyers
 # nombre de lignes, sans jamais afficher leur contenu. Voir openflyers_ci.py.
 
 on:
+  # Aussi au push de cette branche tant que le workflow n'est pas sur main
+  # (GitHub ne propose le lancement manuel qu'une fois le fichier sur main).
+  push:
+    branches: [claude/flyers-api-wly2ep]
+    paths: [openflyers_ci.py, .github/workflows/openflyers-inventaire.yml]
   workflow_dispatch:
     inputs:
       generiques:
@@ -43,8 +48,8 @@ jobs:
           OF_SIGN_CERT: ${{ secrets.OF_SIGN_CERT }}
           OF_SIGN_KEY: ${{ secrets.OF_SIGN_KEY }}
           OF_CA_CERT: ${{ secrets.OF_CA_CERT }}
-          OF_GENERIQUES: ${{ inputs.generiques }}
-          OF_PERSONNALISES: ${{ inputs.personnalises }}
+          OF_GENERIQUES: ${{ inputs.generiques || '1-300' }}
+          OF_PERSONNALISES: ${{ inputs.personnalises || '1-60' }}
         run: python openflyers_ci.py
 
       - name: Garder l'inventaire (30 jours)
