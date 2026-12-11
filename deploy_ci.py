@@ -37,7 +37,7 @@ IGNORER_DOSSIERS = {".git", "__pycache__", "node_modules", "_originaux"}
 # depuis les secrets GitHub plutot que reporte tel quel (voir plus bas) ;
 # sur les autres (le dev), il reste gere a la main comme avant.
 PERSISTANTS_FICHIERS = [".htpasswd"]
-PERSISTANTS_DOSSIERS = ["docs-inscriptions", "docs-adherents", "uploads"]
+PERSISTANTS_DOSSIERS = ["docs-inscriptions", "docs-adherents", "uploads", "donnees-openflyers"]
 
 CONFIG_LOCAL_TEMPLATE = """<?php
 declare(strict_types=1);

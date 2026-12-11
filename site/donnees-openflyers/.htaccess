@@ -1,0 +1,3 @@
+# Données OpenFlyers (tableau de bord du bureau) : jamais servies directement.
+# Lues uniquement par tableau-de-bord.php, après contrôle d’accès.
+Require all denied

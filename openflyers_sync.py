@@ -1,0 +1,897 @@
+"""
+Tableau de bord OpenFlyers (bêta, réservé au bureau).
+
+Appelé chaque nuit par .github/workflows/openflyers-tableau.yml :
+  1. lit les rapports utiles de l'API OpenFlyers (lecture seule) ;
+  2. les analyse (comparaisons d'une année sur l'autre, projections,
+     concentration de l'activité, croisements vols × validités, etc.) ;
+  3. produit un fragment HTML autonome (graphiques SVG compris) ;
+  4. le dépose par SFTP dans site/donnees-openflyers/ (prod et dev),
+     dossier fermé au web : seule la page tableau-de-bord.php le lit,
+     après avoir vérifié que le membre connecté y a droit.
+
+Les secrets OpenFlyers : voir openflyers_api.py. Dépôt SFTP : DEPLOY_HOST,
+DEPLOY_USER, DEPLOY_PASSWORD, DEPLOY_PATH (dev), DEPLOY_PATH_PROD (prod).
+
+Usage :
+    python openflyers_sync.py               # lit l'API, analyse, dépose
+    python openflyers_sync.py --local F.json  # analyse un jeu de données local
+                                               # (tests), écrit tableau.html
+"""
+import collections
+import datetime as dt
+import html
+import json
+import math
+import os
+import re
+import statistics
+import sys
+import unicodedata
+from zoneinfo import ZoneInfo
+
+FICHIER = "tableau.html"
+DOSSIER_DISTANT = "donnees-openflyers"
+BASE_TERRAIN = "LFOD"
+MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+MOIS_LONGS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"]
+JOURS = ["lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim."]
+VALIDITES_CLES = ["Visite Médicale", "Licence Fédérale", "Single Engine Piston (SEP)", "Cotisation annuelle"]
+COULEURS = {"n": "#14294D", "n1": "#5B9BD5", "n2": "#BFC8D4", "or": "#B08D2C", "alerte": "#A1322B", "ok": "#1D7A55"}
+
+# ---------------------------------------------------------------------------
+#  Lecture de l'API
+# ---------------------------------------------------------------------------
+
+
+def collecter(aujourdhui):
+    from openflyers_api import OpenFlyers
+    of = OpenFlyers()
+    an = aujourdhui.year
+    base = {"year": an, "startDate": f"{an}-01-01", "endDate": aujourdhui.isoformat(),
+            "date": aujourdhui.isoformat(), "month": aujourdhui.month, "numberMonth": 12, "accountingId": 1}
+
+    def annee(a):
+        return dict(base, year=a, startDate=f"{a}-01-01", endDate=f"{a}-12-31")
+
+    d = {}
+    for cle, num, p in [
+        ("vols_n", 95, base), ("vols_n1", 95, annee(an - 1)), ("vols_n2", 95, annee(an - 2)),
+        ("activites", 62, base), ("avions", 101, base), ("reservations", 110, base),
+        ("validites", 155, base), ("heures_profil", 51, base), ("cellule", 173, base),
+        ("comptes", 130, base), ("recettes", 131, base), ("encaissements", 132, base),
+        ("soldes_types", 144, base), ("membres", 106, base), ("terrains", 118, base),
+        ("mouvements", 120, base),
+    ]:
+        try:
+            d[cle] = of.rapport(num, p)
+        except RuntimeError as e:
+            print(f"  {cle} : {e}")
+            d[cle] = []
+        print(f"  {cle} (rapport {num}) : {len(d[cle])} lignes")
+    # Rien de secret ni d'inutile ne quitte cette fonction.
+    for m in d["membres"]:
+        for c in ("Clé secrète utilisateur Carnet.aero", "Identifiant de l'agenda google", "Login",
+                  "Adresse", "Téléphone personnel", "Téléphone professionnel", "Téléphone portable",
+                  "E-mail", "Identifiant Utilisateur Carnet.aero", "Code identifiant"):
+            m.pop(c, None)
+    return d
+
+
+# ---------------------------------------------------------------------------
+#  Outils de lecture
+# ---------------------------------------------------------------------------
+
+
+def date_fr(v):
+    v = (v or "").strip()
+    for f in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+        try:
+            return dt.datetime.strptime(v.split(".")[0], f)
+        except ValueError:
+            pass
+    return None
+
+
+def minutes(v):
+    m = re.match(r"^\s*(-?\d+):(\d{2})\s*$", v or "")
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else 0
+
+
+def nombre(v):
+    try:
+        return float((v or "0").replace(" ", "").replace(",", "."))
+    except ValueError:
+        return 0.0
+
+
+def cle_nom(v):
+    """Clé de rapprochement des noms entre rapports (ordre, accents, casse)."""
+    v = re.sub(r"\(.*?\)", " ", v or "")
+    v = unicodedata.normalize("NFKD", v).encode("ascii", "ignore").decode().lower()
+    return " ".join(sorted(re.findall(r"[a-z0-9]+", v)))
+
+
+def joli_nom(v):
+    v = re.sub(r"\(.*?\)", "", v or "").strip()
+    return re.sub(r"\s+", " ", v)
+
+
+def e(v):
+    return html.escape(str(v), quote=True)
+
+
+def h(mn):
+    """Minutes -> « 12 h 05 »."""
+    mn = int(round(mn))
+    return f"{fr(mn // 60)} h {mn % 60:02d}"
+
+
+def hh(mn):
+    """Minutes -> heures arrondies « 1 234 h »."""
+    return f"{fr(mn / 60, 0)} h"
+
+
+def fr(x, dec=0):
+    s = f"{x:,.{dec}f}".replace(",", " ").replace(".", ",")
+    return s.replace(" ", " ")
+
+
+def euros(x, dec=0):
+    return fr(x, dec) + " €"
+
+
+def pct(x, signe=True):
+    s = fr(x * 100, 0) + " %"
+    return ("+" + s if x > 0 else s) if signe else s
+
+
+# ---------------------------------------------------------------------------
+#  Analyse
+# ---------------------------------------------------------------------------
+
+
+def vols(lignes):
+    out = []
+    for l in lignes:
+        d = date_fr(l.get("Date de début"))
+        if not d:
+            continue
+        types = [t.strip() for t in (l.get("Type d'activité") or "").split(",") if t.strip()]
+        out.append({
+            "date": d, "avion": (l.get("Ressource") or "").strip(),
+            "gauche": joli_nom(l.get("Place gauche")), "droite": joli_nom(l.get("Place droite")),
+            "dc": (l.get("Solo / DC") or "").strip().upper() == "D",
+            "min": minutes(l.get("Durée")), "types": types,
+            "dep": (l.get("Départ") or "").strip(), "arr": (l.get("Arrivée") or "").strip(),
+            "att": int(nombre(l.get("Nombre d'atterrissages"))),
+            "pob": int(nombre(l.get("Nombre de personnes à bord"))),
+        })
+    return out
+
+
+def categorie(v):
+    t = " ".join(v["types"]).lower()
+    if "découverte" in t or "baptême" in t or "initiation" in t:
+        return "Vols découverte et initiation"
+    if v["dc"] or "instruction" in t or "solo supervisé" in t:
+        return "Formation (instruction et solo supervisé)"
+    if "convoyage" in t or "maintenance" in t:
+        return "Convoyage et maintenance"
+    if "navigation" in t:
+        return "Navigation"
+    return "Vols locaux"
+
+
+def analyser(d, aujourdhui):
+    an = aujourdhui.year
+    jour_an = aujourdhui.timetuple().tm_yday
+    V = {an: vols(d.get("vols_n", [])), an - 1: vols(d.get("vols_n1", [])), an - 2: vols(d.get("vols_n2", []))}
+    A = {"an": an, "aujourdhui": aujourdhui}
+
+    def a_date(vs, annee):
+        lim = dt.date(annee, 1, 1) + dt.timedelta(days=jour_an - 1)
+        return [v for v in vs if v["date"].date() <= lim]
+
+    # ---- Volumes et comparaisons à date --------------------------------
+    tot = {a: sum(v["min"] for v in vs) for a, vs in V.items()}
+    adate = {a: sum(v["min"] for v in a_date(vs, a)) for a, vs in V.items()}
+    nb_adate = {a: len(a_date(vs, a)) for a, vs in V.items()}
+    A["heures"] = {"n": tot[an], "n1_adate": adate[an - 1], "n1": tot[an - 1], "n2": tot[an - 2],
+                   "n2_adate": adate[an - 2], "vols_n": len(V[an]), "vols_n1_adate": nb_adate[an - 1]}
+    evol = (tot[an] / adate[an - 1] - 1) if adate[an - 1] else 0
+    A["heures"]["evol"] = evol
+    # Projection : à date cette année × (total N-1 / à date N-1), moyenne avec N-2 si dispo.
+    ratios = [tot[a] / adate[a] for a in (an - 1, an - 2) if adate[a]]
+    A["heures"]["projection"] = tot[an] * (sum(ratios) / len(ratios)) if ratios else tot[an]
+
+    # Cumul jour par jour pour la courbe
+    def cumul(vs):
+        par_jour = collections.Counter()
+        for v in vs:
+            par_jour[v["date"].timetuple().tm_yday] += v["min"]
+        c, out = 0, []
+        for j in range(1, 367):
+            c += par_jour.get(j, 0)
+            out.append(c)
+        return out
+    A["cumul"] = {a: cumul(vs) for a, vs in V.items()}
+
+    # Par mois
+    A["mois"] = {a: [sum(v["min"] for v in vs if v["date"].month == m) for m in range(1, 13)] for a, vs in V.items()}
+
+    # Historique long (rapport 62, minutes)
+    hist = collections.Counter()
+    for r in d.get("activites", []):
+        dd = date_fr(r.get("start_date"))
+        if dd:
+            hist[dd.year] += nombre(r.get("duration"))
+    A["historique"] = dict(sorted(hist.items()))
+
+    # Tendance : régression linéaire sur les 24 derniers mois complets
+    serie = []
+    for a in (an - 2, an - 1, an):
+        for m in range(1, 13):
+            if dt.date(a, m, 1) < dt.date(an, aujourdhui.month, 1):
+                serie.append(A["mois"][a][m - 1] / 60)
+    serie = serie[-24:]
+    if len(serie) >= 6:
+        xs = list(range(len(serie)))
+        mx, my = statistics.mean(xs), statistics.mean(serie)
+        pente = sum((x - mx) * (y - my) for x, y in zip(xs, serie)) / sum((x - mx) ** 2 for x in xs)
+        A["tendance_h_mois"] = pente
+    else:
+        A["tendance_h_mois"] = 0
+
+    # ---- Répartitions --------------------------------------------------
+    vn = V[an]
+    A["categories"] = collections.Counter()
+    for v in vn:
+        A["categories"][categorie(v)] += v["min"]
+    A["categories_n1"] = collections.Counter()
+    for v in a_date(V[an - 1], an - 1):
+        A["categories_n1"][categorie(v)] += v["min"]
+    durees = [v["min"] for v in vn if v["min"] > 0]
+    A["duree_moy"] = statistics.mean(durees) if durees else 0
+    A["duree_med"] = statistics.median(durees) if durees else 0
+    A["part_dc"] = sum(v["min"] for v in vn if v["dc"]) / tot[an] if tot[an] else 0
+    A["vd"] = sum(1 for v in vn if categorie(v) == "Vols découverte et initiation")
+    A["vd_n1"] = sum(1 for v in a_date(V[an - 1], an - 1) if categorie(v) == "Vols découverte et initiation")
+    # Carte de chaleur jour × heure de départ (sur 2 ans glissants pour lisser)
+    chaleur = [[0] * 24 for _ in range(7)]
+    for v in vn + V[an - 1]:
+        chaleur[v["date"].weekday()][v["date"].hour] += 1
+    A["chaleur"] = chaleur
+    A["jours"] = [sum(chaleur[j]) for j in range(7)]
+
+    # ---- Flotte ------------------------------------------------------
+    avions = sorted({v["avion"] for v in vn} | {r.get("name", "").strip() for r in d.get("avions", []) if r.get("name")})
+    jours_ecoules = max(1, (aujourdhui - dt.date(an, 1, 1)).days + 1)
+    flotte = []
+    for av in avions:
+        mn = sum(v["min"] for v in vn if v["avion"] == av)
+        mn1 = sum(v["min"] for v in a_date(V[an - 1], an - 1) if v["avion"] == av)
+        nb = sum(1 for v in vn if v["avion"] == av)
+        jours = len({v["date"].date() for v in vn if v["avion"] == av})
+        flotte.append({"avion": av, "min": mn, "min_n1": mn1, "vols": nb,
+                       "duree": mn / nb if nb else 0, "jours": jours, "taux_jours": jours / jours_ecoules})
+    A["flotte"] = sorted(flotte, key=lambda x: -x["min"])
+    A["cellule"] = [(r.get("Nom", ""), r.get("Heures totales cellule", "")) for r in d.get("cellule", [])]
+
+    # ---- Pilotes -----------------------------------------------------
+    pil = collections.defaultdict(lambda: {"min": 0, "solo": 0, "dc": 0, "vols": 0, "dernier": None, "nom": ""})
+    for v in vn:
+        p = pil[cle_nom(v["gauche"])]
+        p["nom"] = v["gauche"]
+        p["min"] += v["min"]
+        p["vols"] += 1
+        p["dc" if v["dc"] else "solo"] += v["min"]
+        p["dernier"] = max(p["dernier"] or v["date"], v["date"])
+    A["pilotes_actifs"] = len(pil)
+    pil_n1 = {cle_nom(v["gauche"]) for v in a_date(V[an - 1], an - 1)}
+    A["pilotes_actifs_n1"] = len(pil_n1)
+    parts = sorted((p["min"] for p in pil.values()), reverse=True)
+    total = sum(parts) or 1
+    top = max(1, math.ceil(len(parts) * 0.2))
+    A["pareto_20"] = sum(parts[:top]) / total
+    # Indice de Gini (0 = activité parfaitement répartie, 1 = un seul pilote vole)
+    if len(parts) > 1:
+        s = sorted(parts)
+        n = len(s)
+        A["gini"] = (2 * sum((i + 1) * x for i, x in enumerate(s)) / (n * sum(s))) - (n + 1) / n
+    else:
+        A["gini"] = 0
+    tranches = [("< 5 h", 0, 300), ("5 – 10 h", 300, 600), ("10 – 20 h", 600, 1200), ("20 – 40 h", 1200, 2400), ("≥ 40 h", 2400, 10 ** 9)]
+    A["tranches"] = [(lib, sum(1 for x in parts if lo <= x < hi)) for lib, lo, hi in tranches]
+    A["heures_moy_pilote"] = statistics.mean(parts) if parts else 0
+    A["heures_med_pilote"] = statistics.median(parts) if parts else 0
+
+    # Pilotes qui ont volé l'an dernier mais plus depuis 90 jours : risque de départ
+    derniers = {}
+    for v in V[an - 1] + vn:
+        k = cle_nom(v["gauche"])
+        if k and (k not in derniers or v["date"] > derniers[k][0]):
+            derniers[k] = (v["date"], v["gauche"])
+    A["inactifs"] = sorted(
+        [(nom, d0) for d0, nom in derniers.values() if (aujourdhui - d0.date()).days > 90],
+        key=lambda x: x[1], reverse=True)
+
+    # Élèves : profil « Elève » (rapport 51), rythme de formation
+    eleves = {cle_nom(r.get("Nom")) for r in d.get("heures_profil", []) if (r.get("Profil") or "").strip() == "Elève"}
+    suivi = []
+    for k in eleves:
+        p = pil.get(k)
+        dern = derniers.get(k)
+        suivi.append({"nom": (p or {}).get("nom") or (dern[1] if dern else k.title()),
+                      "dc": (p or {}).get("dc", 0), "solo": (p or {}).get("solo", 0),
+                      "dernier": dern[0] if dern else None})
+    A["eleves"] = sorted(suivi, key=lambda x: x["dernier"] or dt.datetime(1970, 1, 1))
+
+    # Instructeurs : heures en place droite sur les vols en double commande
+    instr = collections.Counter()
+    for v in vn:
+        if v["dc"] and v["droite"]:
+            instr[v["droite"]] += v["min"]
+    A["instructeurs"] = instr.most_common()
+
+    # ---- Validités ---------------------------------------------------
+    lim = collections.defaultdict(dict)  # personne -> type -> date limite la plus lointaine
+    noms = {}
+    for r in d.get("validites", []):
+        t = (r.get("Validité") or "").strip()
+        k = cle_nom(r.get("Nom complet"))
+        noms[k] = joli_nom(r.get("Nom complet"))
+        dl = date_fr(r.get("Limite de validité"))
+        if t and dl and (t not in lim[k] or dl > lim[k][t]):
+            lim[k][t] = dl
+    actifs = {cle_nom(v["gauche"]): v["gauche"] for v in vn + V[an - 1]
+              if (aujourdhui - v["date"].date()).days <= 365}
+    alertes = []
+    for k, nom in actifs.items():
+        for t in VALIDITES_CLES:
+            dl = lim.get(k, {}).get(t)
+            if dl is None:
+                continue
+            jours = (dl.date() - aujourdhui).days
+            if jours <= 60:
+                alertes.append({"nom": nom, "type": t, "limite": dl, "jours": jours})
+    A["alertes_validites"] = sorted(alertes, key=lambda x: x["jours"])
+    # Croisement : vols en commandant de bord (solo) après la limite connue
+    hors = []
+    for v in vn:
+        if v["dc"]:
+            continue
+        k = cle_nom(v["gauche"])
+        for t in ("Visite Médicale", "Single Engine Piston (SEP)"):
+            dl = lim.get(k, {}).get(t)
+            if dl and v["date"] > dl + dt.timedelta(days=1):
+                hors.append({"nom": v["gauche"], "type": t, "limite": dl, "date": v["date"], "avion": v["avion"]})
+    A["vols_hors_validite"] = sorted(hors, key=lambda x: x["date"], reverse=True)
+    # Expérience récente (3 atterrissages en 90 j) des pilotes qui emportent des passagers
+    rec = []
+    for k, nom in actifs.items():
+        att90 = sum(v["att"] for v in vn + V[an - 1] if cle_nom(v["gauche"]) == k and not v["dc"]
+                    and 0 <= (aujourdhui - v["date"].date()).days <= 90)
+        pax = any(v["pob"] > 1 and not v["dc"] for v in vn if cle_nom(v["gauche"]) == k)
+        if pax and att90 < 3:
+            rec.append({"nom": nom, "att": att90})
+    A["experience_recente"] = sorted(rec, key=lambda x: x["att"])
+
+    # ---- Finances ----------------------------------------------------
+    pilotes_cpt = []
+    for r in d.get("comptes", []):
+        nom = r.get("Nom") or ""
+        if not re.search(r"\(.+\)", nom):
+            continue
+        solde = nombre(r.get("Credit")) - nombre(r.get("Debit"))
+        pilotes_cpt.append({"nom": joli_nom(nom), "solde": solde})
+    A["comptes_pilotes"] = pilotes_cpt
+    A["debiteurs"] = sorted([c for c in pilotes_cpt if c["solde"] < -0.5], key=lambda x: x["solde"])
+    A["du"] = -sum(c["solde"] for c in A["debiteurs"])
+    A["avances"] = sum(c["solde"] for c in pilotes_cpt if c["solde"] > 0.5)
+    A["soldes_types"] = [(r.get("Type de compte", ""), nombre(r.get("Solde"))) for r in d.get("soldes_types", [])]
+    mois_col = ["Janu", "Febr", "Marc", "April", "May", "June", "July", "Augu", "Sept", "Octo", "Nove", "Dece"]
+    rec_cat = []
+    for r in d.get("recettes", []):
+        vals = [nombre(r.get(c) or r.get(c[:4])) for c in mois_col]
+        if any(vals):
+            rec_cat.append((r.get("account_name", "").strip(), vals))
+    A["recettes"] = sorted(rec_cat, key=lambda x: -sum(x[1]))
+    # Recette par heure de vol, avion par avion (comptes « Immat - Heures de vol »)
+    rph = []
+    for nom, vals in A["recettes"]:
+        m = re.match(r"^(F-[A-Z]{4}) - Heures de vol", nom)
+        if m:
+            f = next((x for x in A["flotte"] if x["avion"] == m.group(1)), None)
+            if f and f["min"]:
+                rph.append((m.group(1), sum(vals), sum(vals) / (f["min"] / 60)))
+    A["recette_heure"] = rph
+    enc = []
+    for r in d.get("encaissements", []):
+        if not (r.get("Num") or "").strip().isdigit():
+            continue
+        vals = [nombre(r.get(c[:4]) or r.get(c)) for c in ["Janu", "Febr", "Marc", "Apri", "May", "June", "July", "Augu", "Sept", "Octo", "Nove", "Dece"]]
+        enc.append((r.get("name", "").strip(), sum(vals), vals))
+    A["encaissements"] = sorted(enc, key=lambda x: -x[1])
+
+    # ---- Réservations à venir ----------------------------------------
+    resa = []
+    for r in d.get("reservations", []):
+        d0 = date_fr(r.get("Start date"))
+        if not d0 or d0.date() < aujourdhui:
+            continue
+        duree_h = nombre(r.get("booking duration"))
+        resa.append({"avion": r.get("Resource name", "").strip(), "debut": d0, "heures": duree_h,
+                     "pilote": f'{(r.get("First name") or "").strip()} {(r.get("Last name") or "").strip()}'.strip()})
+    A["reservations"] = sorted(resa, key=lambda x: x["debut"])
+    horizon = [aujourdhui + dt.timedelta(days=i) for i in range(14)]
+    occ = {}
+    for av in avions:
+        h_res = sum(min(r["heures"], 10) for r in resa if r["avion"] == av and r["debut"].date() in horizon)
+        occ[av] = h_res / (14 * 10)  # 10 h de vol possibles par jour, ordre de grandeur
+    A["occupation"] = occ
+
+    # ---- Membres et terrains -------------------------------------------
+    pers = {}
+    for r in d.get("membres", []):
+        pid = (r.get("ID") or "").strip()
+        if pid and pid not in pers:
+            pers[pid] = r
+    ages, sexes, deps, profils = [], collections.Counter(), collections.Counter(), collections.Counter()
+    for r in pers.values():
+        dn = date_fr(r.get("Date de naissance"))
+        if dn and 1920 < dn.year < an:
+            ages.append((aujourdhui - dn.date()).days / 365.25)
+        sexes[(r.get("Sexe") or "?").strip() or "?"] += 1
+        cp = (r.get("Code postal") or "").strip()
+        if re.match(r"^\d{5}$", cp):
+            deps[cp[:2]] += 1
+        for p in (r.get("Profil") or "").split(","):
+            if p.strip():
+                profils[p.strip()] += 1
+    A["membres_total"] = len(pers)
+    cotis = sum(1 for k, t in lim.items() if t.get("Cotisation annuelle") and t["Cotisation annuelle"].date() >= aujourdhui)
+    A["cotisants"] = cotis
+    A["ages"] = ages
+    A["sexes"] = sexes
+    A["departements"] = deps.most_common(8)
+    A["profils"] = profils.most_common()
+    noms_terrains = {(r.get("ICAO") or "").strip(): (r.get("Name") or "").strip().title() for r in d.get("terrains", [])}
+    dest = collections.Counter(v["arr"] for v in vn if v["arr"] and v["arr"] != BASE_TERRAIN)
+    A["destinations"] = [(c, noms_terrains.get(c, ""), n) for c, n in dest.most_common(12)]
+    A["nb_terrains"] = len(dest)
+    mv = d.get("mouvements", [])
+    A["atterrissages_base"] = int(nombre(list(mv[0].values())[-1])) if mv else 0
+    return A
+
+
+# ---------------------------------------------------------------------------
+#  Graphiques SVG (lisibles sans bibliothèque, couleurs du site)
+# ---------------------------------------------------------------------------
+
+
+def svg_barres_groupees(series, etiquettes, unite="h", hauteur=230, largeur=720):
+    """series : [(libellé, couleur, [valeurs])] ; une valeur None n'est pas tracée."""
+    g, b, t = 44, 28, 18
+    vmax = max([v for _, _, vs in series for v in vs if v is not None] + [1])
+    pas = 10 ** math.floor(math.log10(vmax)) if vmax > 0 else 1
+    haut = math.ceil(vmax / pas) * pas
+    if haut / pas > 6:
+        pas *= 2
+        haut = math.ceil(vmax / pas) * pas
+    n, k = len(etiquettes), len(series)
+    larg_groupe = (largeur - g - 8) / n
+    lb = min(18, (larg_groupe - 6) / k)
+    out = ['<div class="tb-graph">' + f'<svg class="tb-svg" viewBox="0 0 {largeur} {hauteur}" role="img">']
+    y_ = lambda v: hauteur - b - v / haut * (hauteur - b - t)
+    v = 0
+    while v <= haut + 1e-9:
+        y = y_(v)
+        out.append(f'<line x1="{g}" x2="{largeur-4}" y1="{y:.1f}" y2="{y:.1f}" class="tb-grille"/>'
+                   f'<text x="{g-6}" y="{y+4:.1f}" text-anchor="end" class="tb-axe">{fr(v)}</text>')
+        v += pas
+    for i, lib in enumerate(etiquettes):
+        x0 = g + 4 + i * larg_groupe + (larg_groupe - lb * k) / 2
+        for j, (nom, coul, vs) in enumerate(series):
+            val = vs[i]
+            if val is None:
+                continue
+            y = y_(val)
+            out.append(f'<rect x="{x0 + j*lb:.1f}" y="{y:.1f}" width="{lb-2:.1f}" height="{hauteur-b-y:.1f}" rx="2" fill="{coul}">'
+                       f'<title>{e(nom)} · {e(lib)} : {fr(val, 0)} {unite}</title></rect>')
+        out.append(f'<text x="{g + 4 + i*larg_groupe + larg_groupe/2:.1f}" y="{hauteur-9}" text-anchor="middle" class="tb-axe">{e(lib)}</text>')
+    out.append("</svg></div>")
+    return "".join(out) + legende([(n, c) for n, c, _ in series])
+
+
+def svg_courbes(series, aujourdhui_j, hauteur=250, largeur=720):
+    """Cumul d'heures jour par jour : series = [(libellé, couleur, [minutes cumulées ×366], épaisseur)]."""
+    g, b, t = 52, 28, 14
+    vmax = max([s[2][-1] for s in series] + [60]) / 60
+    pas = 10 ** math.floor(math.log10(vmax))
+    haut = math.ceil(vmax / pas) * pas
+    if haut / pas > 6:
+        pas *= 2
+        haut = math.ceil(vmax / pas) * pas
+    X = lambda j: g + (j / 365) * (largeur - g - 8)
+    Y = lambda v: hauteur - b - (v / 60) / haut * (hauteur - b - t)
+    out = ['<div class="tb-graph">' + f'<svg class="tb-svg" viewBox="0 0 {largeur} {hauteur}" role="img">']
+    v = 0
+    while v <= haut + 1e-9:
+        y = hauteur - b - v / haut * (hauteur - b - t)
+        out.append(f'<line x1="{g}" x2="{largeur-4}" y1="{y:.1f}" y2="{y:.1f}" class="tb-grille"/>'
+                   f'<text x="{g-6}" y="{y+4:.1f}" text-anchor="end" class="tb-axe">{fr(v)} h</text>')
+        v += pas
+    for m in range(12):
+        j = (dt.date(2023, m + 1, 1) - dt.date(2023, 1, 1)).days
+        out.append(f'<text x="{X(j)+14:.1f}" y="{hauteur-9}" text-anchor="middle" class="tb-axe">{MOIS[m]}</text>')
+    for nom, coul, cum, ep, jusqu in series:
+        pts = " ".join(f"{X(j):.1f},{Y(cum[j]):.1f}" for j in range(0, jusqu, 3)) + f" {X(jusqu-1):.1f},{Y(cum[jusqu-1]):.1f}"
+        out.append(f'<polyline points="{pts}" fill="none" stroke="{coul}" stroke-width="{ep}" stroke-linejoin="round"/>')
+        out.append(f'<circle cx="{X(jusqu-1):.1f}" cy="{Y(cum[jusqu-1]):.1f}" r="3.5" fill="{coul}"><title>{e(nom)} : {h(cum[jusqu-1])}</title></circle>')
+    out.append(f'<line x1="{X(aujourdhui_j):.1f}" x2="{X(aujourdhui_j):.1f}" y1="{t}" y2="{hauteur-b}" stroke="#B08D2C" stroke-dasharray="3 3"/>')
+    out.append("</svg></div>")
+    return "".join(out) + legende([(s[0], s[1]) for s in series] + [("aujourd’hui", "#B08D2C")])
+
+
+def barres_h(items, unite_fmt, couleur="#14294D", max_val=None, secondaire=None):
+    """Barres horizontales en HTML (lisibles sur téléphone). items : [(libellé, valeur, détail)]."""
+    if not items:
+        return '<p class="tb-vide">Aucune donnée.</p>'
+    m = max_val or max(v for _, v, _ in items) or 1
+    out = ['<div class="tb-bh">']
+    for lib, v, det in items:
+        out.append(f'<div class="tb-bh__l"><span class="tb-bh__n">{e(lib)}</span>'
+                   f'<span class="tb-bh__b"><i style="width:{max(0.5, v / m * 100):.1f}%;background:{couleur}"></i></span>'
+                   f'<span class="tb-bh__v">{unite_fmt(v)}</span>'
+                   + (f'<span class="tb-bh__d">{det}</span>' if det else "") + "</div>")
+    out.append("</div>")
+    return "".join(out)
+
+
+def legende(items):
+    return '<div class="tb-leg">' + "".join(f'<span><i style="background:{c}"></i>{e(n)}</span>' for n, c in items) + "</div>"
+
+
+def chaleur(grille):
+    m = max(max(l) for l in grille) or 1
+    out = ['<div class="tb-heat-wrap"><table class="tb-heat"><thead><tr><th></th>']
+    heures = range(7, 21)
+    out += [f"<th>{hr}h</th>" for hr in heures]
+    out.append("</tr></thead><tbody>")
+    for j, l in enumerate(grille):
+        out.append(f"<tr><th>{JOURS[j]}</th>")
+        for hr in heures:
+            v = l[hr]
+            a = v / m
+            out.append(f'<td style="background:rgba(20,41,77,{0.06 + a*0.94:.2f});color:{"#fff" if a > .5 else "#16263F"}" title="{JOURS[j]} {hr} h : {v} vols">{v or ""}</td>')
+        out.append("</tr>")
+    out.append("</tbody></table></div>")
+    return "".join(out)
+
+
+# ---------------------------------------------------------------------------
+#  Rendu HTML
+# ---------------------------------------------------------------------------
+
+
+def kpi(lib, val, det="", etat=""):
+    return (f'<div class="tb-kpi {("tb-kpi--" + etat) if etat else ""}"><span class="tb-kpi__l">{e(lib)}</span>'
+            f'<span class="tb-kpi__v">{val}</span><span class="tb-kpi__d">{det}</span></div>')
+
+
+def retenir(points):
+    pts = [p for p in points if p]
+    if not pts:
+        return ""
+    return '<div class="tb-retenir"><p class="tb-retenir__t">Ce qu’il faut retenir</p><ul>' + "".join(f"<li>{p}</li>" for p in pts) + "</ul></div>"
+
+
+def table(entetes, lignes, classes=None):
+    classes = classes or [""] * len(entetes)
+    out = ['<div class="tb-table-wrap"><table class="tb-table"><thead><tr>']
+    out += [f'<th class="{c}">{e(x)}</th>' for x, c in zip(entetes, classes)]
+    out.append("</tr></thead><tbody>")
+    for l in lignes:
+        out.append("<tr>" + "".join(f'<td class="{c}">{x}</td>' for x, c in zip(l, classes)) + "</tr>")
+    out.append("</tbody></table></div>")
+    return "".join(out)
+
+
+def jours_txt(n):
+    if n < 0:
+        return f'<span class="tb-pill tb-pill--ko">expirée depuis {-n} j</span>'
+    if n <= 30:
+        return f'<span class="tb-pill tb-pill--ko">dans {n} j</span>'
+    return f'<span class="tb-pill tb-pill--warn">dans {n} j</span>'
+
+
+def rendre(A, genere_le):
+    an, auj = A["an"], A["aujourdhui"]
+    H = A["heures"]
+    j_an = auj.timetuple().tm_yday
+    sections = []
+
+    # ---------------- Synthèse ----------------
+    evol = H["evol"]
+    alertes_ko = [a for a in A["alertes_validites"] if a["jours"] < 0]
+    s = [kpi(f"Heures de vol {an}", h(H["n"]), f'{pct(evol)} vs même date {an-1} ({h(H["n1_adate"])})', "ok" if evol >= 0 else "ko"),
+         kpi("Projection fin d’année", hh(H["projection"]), f'{an-1} : {hh(H["n1"])} · {an-2} : {hh(H["n2"])}'),
+         kpi("Vols", fr(H["vols_n"]), f'{fr(H["vols_n1_adate"])} à la même date en {an-1}'),
+         kpi("Pilotes actifs", fr(A["pilotes_actifs"]), f'{fr(A["pilotes_actifs_n1"])} à la même date en {an-1}'),
+         kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] > 0 else ""),
+         kpi("Validités à surveiller", fr(len(A["alertes_validites"])), f'dont {len(alertes_ko)} expirées (pilotes actifs)', "ko" if alertes_ko else "")]
+    tend = A["tendance_h_mois"]
+    points = [
+        f'L’activité est {"en hausse" if evol >= 0 else "en baisse"} de <b>{pct(abs(evol), False)}</b> par rapport à la même date l’an dernier.' if H["n1_adate"] else "",
+        f'Au rythme habituel de fin d’année, {an} devrait finir autour de <b>{hh(H["projection"])}</b> de vol.',
+        f'Sur les 24 derniers mois, la tendance est de <b>{"+" if tend >= 0 else "−"}{fr(abs(tend), 1)} h par mois</b> (régression linéaire sur les heures mensuelles).',
+        f'<b>{pct(A["pareto_20"], False)}</b> des heures sont faites par 20 % des pilotes (indice de Gini {fr(A["gini"], 2)} : '
+        + ("activité très concentrée)." if A["gini"] > .5 else "activité plutôt bien répartie)."),
+        f'<b>{len(A["vols_hors_validite"])} vol(s) en commandant de bord</b> ont eu lieu après la date limite d’une validité du pilote : à vérifier en priorité.' if A["vols_hors_validite"] else "Aucun vol en commandant de bord après expiration d’une visite médicale ou d’une qualification SEP.",
+        f'{len(A["inactifs"])} pilote(s) ayant volé depuis début {an-1} n’ont plus volé depuis plus de 90 jours.' if A["inactifs"] else "",
+    ]
+    sections.append(("synthese", "Synthèse",
+        f'<div class="tb-kpis">{"".join(s)}</div>' + retenir(points) +
+        '<h3 class="tb-h3">Heures cumulées depuis le 1<sup>er</sup> janvier</h3>' +
+        svg_courbes([(str(an - 2), COULEURS["n2"], A["cumul"][an - 2], 2, 366),
+                     (str(an - 1), COULEURS["n1"], A["cumul"][an - 1], 2.5, 366),
+                     (str(an), COULEURS["n"], A["cumul"][an], 3.5, j_an)], j_an)))
+
+    # ---------------- Activité ----------------
+    mois_n = [A["mois"][an][m] / 60 if m < auj.month else None for m in range(12)]
+    cat = sorted(A["categories"].items(), key=lambda x: -x[1])
+    hist = A["historique"]
+    jours_tot = sum(A["jours"]) or 1
+    we = (A["jours"][5] + A["jours"][6]) / jours_tot
+    meilleur_mois = max(range(12), key=lambda m: A["mois"][an - 1][m])
+    contenu = (
+        retenir([
+            f'Durée moyenne d’un vol : <b>{h(A["duree_moy"])}</b> (médiane {h(A["duree_med"])}).',
+            f'La formation représente <b>{pct(A["part_dc"], False)}</b> des heures (vols en double commande).',
+            f'<b>{fr(A["vd"])}</b> vols découverte et initiation cette année, contre {fr(A["vd_n1"])} à la même date en {an-1}.',
+            f'<b>{pct(we, False)}</b> des vols ont lieu le week-end ; le mois le plus chargé en {an-1} était {MOIS_LONGS[meilleur_mois]}.',
+        ]) +
+        '<h3 class="tb-h3">Heures de vol par mois</h3>' +
+        svg_barres_groupees([(str(an - 1), COULEURS["n1"], [x / 60 for x in A["mois"][an - 1]]), (str(an), COULEURS["n"], mois_n)], MOIS) +
+        '<div class="tb-2col"><div><h3 class="tb-h3">Nature des vols ' + str(an) + '</h3>' +
+        barres_h([(c, v, f'{pct(v / H["n"], False)} · {an-1} à date : {h(A["categories_n1"].get(c, 0))}' if H["n"] else "") for c, v in cat], lambda v: h(v)) +
+        '</div><div><h3 class="tb-h3">Heures par année depuis ' + (str(min(hist)) if hist else "") + '</h3>' +
+        barres_h([(str(a), v, "année en cours" if a == an else "") for a, v in sorted(hist.items(), reverse=True)], lambda v: hh(v), COULEURS["n1"]) +
+        '</div></div>' +
+        '<h3 class="tb-h3">Quand vole-t-on ? <span class="tb-h3__s">nombre de décollages par jour et heure, ' + f'{an-1} et {an}</span></h3>' + chaleur(A["chaleur"]))
+    sections.append(("activite", "Activité", contenu))
+
+    # ---------------- Flotte ----------------
+    lignes = []
+    for f in A["flotte"]:
+        ev = (f["min"] / f["min_n1"] - 1) if f["min_n1"] else None
+        lignes.append([f'<b>{e(f["avion"])}</b>', h(f["min"]), h(f["min_n1"]),
+                       (f'<span class="tb-pill tb-pill--{"ok" if ev >= 0 else "ko"}">{pct(ev)}</span>' if ev is not None else "—"),
+                       fr(f["vols"]), h(f["duree"]), pct(f["taux_jours"], False)])
+    rph = "".join(f'<li><b>{e(a)}</b> : {euros(r)} encaissés, soit <b>{euros(x)}</b> par heure de vol</li>' for a, r, x in A["recette_heure"])
+    plus = max(A["flotte"], key=lambda f: f["min"]) if A["flotte"] else None
+    moins = min((f for f in A["flotte"] if f["min"]), key=lambda f: f["min"], default=None)
+    contenu = (
+        retenir([
+            f'<b>{e(plus["avion"])}</b> est l’avion le plus utilisé ({h(plus["min"])}, {pct(plus["min"] / H["n"], False)} des heures).' if plus and H["n"] else "",
+            f'<b>{e(moins["avion"])}</b> vole le moins : {h(moins["min"])}, {pct(moins["taux_jours"], False)} des jours de l’année.' if moins else "",
+        ]) +
+        table(["Avion", f"Heures {an}", f"{an-1} à date", "Évolution", "Vols", "Durée moy.", "Jours de vol"],
+              lignes, ["", "num", "num", "", "num", "num", "num"]) +
+        '<div class="tb-2col"><div><h3 class="tb-h3">Occupation du planning, 14 prochains jours</h3>' +
+        barres_h([(a, o, "") for a, o in sorted(A["occupation"].items(), key=lambda x: -x[1])], lambda v: pct(v, False), COULEURS["or"], 1) +
+        '<p class="tb-note">Heures réservées rapportées à 10 h de vol possibles par jour.</p></div>' +
+        '<div><h3 class="tb-h3">Recette par heure de vol</h3>' + (f'<ul class="tb-liste">{rph}</ul>' if rph else '<p class="tb-vide">Pas de compte « heures de vol » par avion.</p>') +
+        ('<h3 class="tb-h3">Heures cellule</h3><ul class="tb-liste">' + "".join(f"<li><b>{e(n)}</b> : {hh(minutes(v))}</li>" for n, v in A["cellule"] if v) + "</ul>" if A["cellule"] else "") +
+        "</div></div>")
+    sections.append(("flotte", "Flotte", contenu))
+
+    # ---------------- Pilotes et formation ----------------
+    el = []
+    for x in A["eleves"]:
+        jours = (auj - x["dernier"].date()).days if x["dernier"] else None
+        etat = ('<span class="tb-pill tb-pill--ko">' + (f"{jours} j sans vol" if jours is not None else "aucun vol") + "</span>") if jours is None or jours > 30 else f'<span class="tb-pill tb-pill--ok">il y a {jours} j</span>'
+        el.append([e(x["nom"]), h(x["dc"]), h(x["solo"]), etat])
+    inact = [[e(n), d0.strftime("%d/%m/%Y"), fr((auj - d0.date()).days) + " j"] for n, d0 in A["inactifs"][:25]]
+    contenu = (
+        retenir([
+            f'Un pilote actif vole en moyenne <b>{h(A["heures_moy_pilote"])}</b> par an à date (médiane {h(A["heures_med_pilote"])}) : la moyenne est tirée par quelques gros volants.' if A["heures_moy_pilote"] else "",
+            f'{sum(1 for x in A["eleves"] if not x["dernier"] or (auj - x["dernier"].date()).days > 30)} élève(s) n’ont pas volé depuis plus de 30 jours : un rythme irrégulier allonge la formation.' if A["eleves"] else "",
+            f'{len(A["inactifs"])} pilote(s) sans vol depuis plus de 90 jours : à recontacter avant la prochaine cotisation.' if A["inactifs"] else "",
+        ]) +
+        '<div class="tb-2col"><div><h3 class="tb-h3">Pilotes par volume d’heures ' + str(an) + '</h3>' +
+        barres_h([(lib, n, "") for lib, n in A["tranches"]], lambda v: f"{fr(v)} pilotes", COULEURS["n1"]) +
+        '</div><div><h3 class="tb-h3">Heures d’instruction par instructeur</h3>' +
+        barres_h([(n, v, "") for n, v in A["instructeurs"][:8]], lambda v: h(v), COULEURS["or"]) + "</div></div>" +
+        '<h3 class="tb-h3">Suivi des élèves</h3>' + (table(["Élève", "Double commande", "Solo", "Dernier vol"], el, ["", "num", "num", ""]) if el else '<p class="tb-vide">Aucun élève identifié.</p>') +
+        '<h3 class="tb-h3">Pilotes sans vol depuis plus de 90 jours</h3>' + (table(["Pilote", "Dernier vol", "Depuis"], inact, ["", "num", "num"]) if inact else '<p class="tb-vide">Aucun.</p>'))
+    sections.append(("pilotes", "Pilotes et formation", contenu))
+
+    # ---------------- Validités et sécurité ----------------
+    av = [[e(a["nom"]), e(a["type"]), a["limite"].strftime("%d/%m/%Y"), jours_txt(a["jours"])] for a in A["alertes_validites"]]
+    hv = [[e(x["nom"]), x["date"].strftime("%d/%m/%Y"), e(x["avion"]), e(x["type"]), x["limite"].strftime("%d/%m/%Y")] for x in A["vols_hors_validite"][:30]]
+    er = [[e(x["nom"]), fr(x["att"])] for x in A["experience_recente"]]
+    contenu = (
+        retenir([
+            f'<b>{len(A["vols_hors_validite"])} vol(s)</b> en commandant de bord après la date limite d’une visite médicale ou d’une qualification SEP enregistrée dans OpenFlyers. Soit la validité n’a pas été mise à jour, soit le vol n’était pas couvert.' if A["vols_hors_validite"] else "Aucun vol en commandant de bord après expiration d’une validité enregistrée.",
+            f'{len(A["experience_recente"])} pilote(s) ont déjà emporté des passagers cette année mais ont fait moins de 3 atterrissages en 90 jours : ils ne peuvent plus emporter de passagers sans vol de remise à niveau.' if A["experience_recente"] else "",
+        ]) +
+        '<h3 class="tb-h3">Validités expirées ou expirant dans les 60 jours <span class="tb-h3__s">pilotes ayant volé dans les 12 derniers mois</span></h3>' +
+        (table(["Pilote", "Validité", "Limite", "État"], av, ["", "", "num", ""]) if av else '<p class="tb-vide">Rien à signaler.</p>') +
+        '<h3 class="tb-h3">Vols en commandant de bord après la date limite</h3>' +
+        (table(["Pilote", "Date du vol", "Avion", "Validité", "Limite"], hv, ["", "num", "", "", "num"]) if hv else '<p class="tb-vide">Aucun.</p>') +
+        '<h3 class="tb-h3">Expérience récente insuffisante pour emporter des passagers</h3>' +
+        (table(["Pilote", "Atterrissages en 90 j"], er, ["", "num"]) if er else '<p class="tb-vide">Aucun.</p>'))
+    sections.append(("securite", "Validités et sécurité", contenu))
+
+    # ---------------- Finances ----------------
+    rec_tot = sum(sum(v) for _, v in A["recettes"])
+    deb = [[e(c["nom"]), f'<span class="tb-neg">{euros(c["solde"], 2)}</span>'] for c in A["debiteurs"][:30]]
+    mois_rec = [sum(v[m] for _, v in A["recettes"]) for m in range(12)]
+    contenu = (
+        '<div class="tb-kpis">' +
+        kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] else "") +
+        kpi("Avances des pilotes", euros(A["avances"]), "soldes positifs, déjà encaissés") +
+        kpi(f"Produits {an}", euros(rec_tot), "comptes de produits, toutes catégories") +
+        kpi("Recette par heure", euros(rec_tot / (H["n"] / 60)) if H["n"] else "—", "produits ÷ heures de vol") + "</div>" +
+        retenir([
+            f'Les 5 plus gros débiteurs cumulent <b>{euros(-sum(c["solde"] for c in A["debiteurs"][:5]))}</b>, soit {pct(-sum(c["solde"] for c in A["debiteurs"][:5]) / A["du"], False)} du total dû.' if A["du"] else "",
+            f'Premier moyen de paiement : <b>{e(A["encaissements"][0][0])}</b> ({pct(A["encaissements"][0][1] / (sum(x[1] for x in A["encaissements"]) or 1), False)} des encaissements).' if A["encaissements"] else "",
+        ]) +
+        '<h3 class="tb-h3">Produits par mois</h3>' +
+        svg_barres_groupees([(str(an), COULEURS["n"], [x if m < auj.month else None for m, x in enumerate(mois_rec)])], MOIS, "€") +
+        '<div class="tb-2col"><div><h3 class="tb-h3">Produits par catégorie</h3>' +
+        barres_h([(n, sum(v), "") for n, v in A["recettes"][:12]], lambda v: euros(v)) +
+        '</div><div><h3 class="tb-h3">Encaissements par moyen de paiement</h3>' +
+        barres_h([(n, t, "") for n, t, _ in A["encaissements"]], lambda v: euros(v), COULEURS["n1"]) + "</div></div>" +
+        '<h3 class="tb-h3">Comptes pilotes négatifs</h3>' + (table(["Pilote", "Solde"], deb, ["", "num"]) if deb else '<p class="tb-vide">Aucun.</p>') +
+        ('<h3 class="tb-h3">Soldes par type de compte</h3>' + table(["Type de compte", "Solde"], [[e(n), euros(v, 2)] for n, v in A["soldes_types"]], ["", "num"]) if A["soldes_types"] else ""))
+    sections.append(("finances", "Finances", contenu))
+
+    # ---------------- Planning ----------------
+    lignes = [[r["debut"].strftime("%a %d/%m").replace("Mon", "lun.").replace("Tue", "mar.").replace("Wed", "mer.").replace("Thu", "jeu.").replace("Fri", "ven.").replace("Sat", "sam.").replace("Sun", "dim."),
+               r["debut"].strftime("%H:%M"), f'<b>{e(r["avion"])}</b>', (fr(r["heures"]) + " h") if r["heures"] else "—", e(r["pilote"])]
+              for r in A["reservations"][:60]]
+    contenu = ('<h3 class="tb-h3">Réservations à venir</h3>' +
+               (table(["Jour", "Début", "Avion", "Durée", "Pilote"], lignes, ["", "num", "", "num", ""]) if lignes else '<p class="tb-vide">Aucune réservation à venir.</p>'))
+    sections.append(("planning", "Planning", contenu))
+
+    # ---------------- Membres et terrains ----------------
+    ages = A["ages"]
+    tr_ages = [("< 25 ans", 0, 25), ("25 – 40", 25, 40), ("40 – 55", 40, 55), ("55 – 70", 55, 70), ("≥ 70", 70, 200)]
+    contenu = (
+        '<div class="tb-kpis">' +
+        kpi("Membres dans OpenFlyers", fr(A["membres_total"]), "fiches distinctes") +
+        kpi("Cotisation à jour", fr(A["cotisants"]), "cotisation annuelle non expirée") +
+        kpi("Âge moyen", f'{fr(statistics.mean(ages), 0)} ans' if ages else "—", f'médiane {fr(statistics.median(ages), 0)} ans' if ages else "") +
+        kpi("Femmes", pct(A["sexes"].get("F", 0) / (sum(A["sexes"].values()) or 1), False), f'{fr(A["sexes"].get("F", 0))} membres') +
+        kpi("Atterrissages à Saumur", fr(A["atterrissages_base"]), f"depuis le 1er janvier {an}") +
+        kpi("Terrains visités", fr(A["nb_terrains"]), f"en {an}") + "</div>" +
+        '<div class="tb-2col"><div><h3 class="tb-h3">Âge des membres</h3>' +
+        barres_h([(lib, sum(1 for a in ages if lo <= a < hi), "") for lib, lo, hi in tr_ages], lambda v: f"{fr(v)}", COULEURS["n1"]) +
+        '<h3 class="tb-h3">Départements de résidence</h3>' +
+        barres_h([(dpt, n, "") for dpt, n in A["departements"]], lambda v: f"{fr(v)}", COULEURS["n2"]) +
+        '</div><div><h3 class="tb-h3">Destinations les plus fréquentes ' + str(an) + '</h3>' +
+        barres_h([(f"{c} {nom}".strip(), n, "") for c, nom, n in A["destinations"]], lambda v: f"{fr(v)} vols", COULEURS["or"]) +
+        "</div></div>")
+    sections.append(("membres", "Membres et terrains", contenu))
+
+    nav = "".join(f'<button type="button" class="tb-onglet" data-cible="{i}" aria-selected="{"true" if k == 0 else "false"}">{e(t)}</button>'
+                  for k, (i, t, _) in enumerate(sections))
+    corps = "".join(f'<section class="tb-panneau" id="tb-{i}" {"" if k == 0 else "hidden"}><h2 class="tb-h2">{e(t)}</h2>{c}</section>'
+                    for k, (i, t, c) in enumerate(sections))
+    return (STYLE + f'<div class="tb"><div class="tb-maj">Données OpenFlyers du {genere_le:%d/%m/%Y à %H:%M}, mises à jour chaque nuit.</div>'
+            f'<nav class="tb-onglets" aria-label="Rubriques">{nav}</nav>{corps}</div>' + SCRIPT)
+
+
+STYLE = """<style>
+.tb{--tb-ok:#1D7A55;--tb-ok-f:#E7F3EC;--tb-ko:#A1322B;--tb-ko-f:#FCEDEC;--tb-warn:#8A5A00;--tb-warn-f:#FBF0D9}
+.tb-maj{font-size:.82rem;color:var(--gris-500);margin-bottom:1rem}
+.tb-onglets{display:flex;gap:.35rem;flex-wrap:wrap;border-bottom:1px solid var(--gris-200);margin-bottom:1.75rem}
+.tb-onglet{appearance:none;border:0;background:none;font:inherit;font-size:.95rem;color:var(--gris-700);padding:.7rem .9rem;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px}
+.tb-onglet:hover{color:var(--bleu-encre)}
+.tb-onglet[aria-selected=true]{color:var(--bleu-encre);border-bottom-color:var(--or);font-weight:600}
+.tb-h2{font-size:clamp(1.4rem,2.4vw,1.9rem);margin:0 0 1.25rem}
+.tb-h2::after{content:"";display:block;width:40px;height:3px;background:var(--or);margin-top:.8rem}
+.tb-h3{font-size:1.05rem;font-weight:600;margin:2rem 0 .8rem;color:var(--bleu-encre)}
+.tb-h3__s{font-weight:400;font-size:.85rem;color:var(--gris-500)}
+.tb-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1px;background:var(--gris-200);border:1px solid var(--gris-200);border-radius:var(--rayon);overflow:hidden;margin-bottom:1.5rem}
+.tb-kpi{background:#fff;padding:1rem 1.1rem;display:flex;flex-direction:column;gap:.2rem;min-width:0}
+.tb-kpi__l{font-size:.7rem;letter-spacing:.11em;text-transform:uppercase;font-weight:600;color:var(--gris-500)}
+.tb-kpi__v{font-size:1.65rem;line-height:1.15;color:var(--bleu-encre);font-variant-numeric:tabular-nums}
+.tb-kpi__d{font-size:.8rem;color:var(--gris-700)}
+.tb-kpi--ok .tb-kpi__v{color:var(--tb-ok)}.tb-kpi--ko .tb-kpi__v{color:var(--tb-ko)}
+.tb-retenir{background:var(--gris-100);border-left:3px solid var(--or);border-radius:var(--rayon);padding:1rem 1.2rem;margin:0 0 1.5rem}
+.tb-retenir__t{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--or-fonce);margin:0 0 .5rem}
+.tb-retenir ul{margin:0;padding-left:1.1rem;display:grid;gap:.35rem}.tb-retenir li{font-size:.95rem}
+.tb-graph{overflow-x:auto}.tb-svg{width:100%;min-width:560px;height:auto;display:block;font-family:inherit}
+.tb-grille{stroke:#DCE3EC;stroke-width:1}.tb-axe{font-size:11px;fill:#78859A}
+.tb-leg{display:flex;flex-wrap:wrap;gap:1rem;font-size:.8rem;color:var(--gris-700);margin:.4rem 0 0}
+.tb-leg i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:.35rem;vertical-align:-1px}
+.tb-2col{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2rem}
+.tb-bh{display:grid;gap:.45rem}
+.tb-bh__l{display:grid;grid-template-columns:minmax(0,14rem) minmax(0,1fr) auto;gap:.2rem .7rem;align-items:center;font-size:.88rem}
+.tb-bh__n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--encre)}
+.tb-bh__b{height:12px;background:var(--gris-100);border-radius:2px;overflow:hidden}.tb-bh__b i{display:block;height:100%;border-radius:2px}
+.tb-bh__v{font-variant-numeric:tabular-nums;color:var(--bleu-encre);font-weight:600;white-space:nowrap}
+.tb-bh__d{grid-column:2/4;font-size:.76rem;color:var(--gris-500);margin-top:-.15rem}
+.tb-table-wrap{overflow-x:auto;border:1px solid var(--gris-200);border-radius:var(--rayon)}
+.tb-table{border-collapse:collapse;width:100%;font-size:.88rem}
+.tb-table th{text-align:left;font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gris-500);font-weight:600;padding:.65rem .8rem;background:var(--gris-100);white-space:nowrap}
+.tb-table td{padding:.6rem .8rem;border-top:1px solid var(--gris-200);white-space:nowrap}
+.tb-table .num{text-align:right;font-variant-numeric:tabular-nums}
+.tb-pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.1rem .55rem;border-radius:999px}
+.tb-pill--ok{background:var(--tb-ok-f);color:var(--tb-ok)}.tb-pill--ko{background:var(--tb-ko-f);color:var(--tb-ko)}.tb-pill--warn{background:var(--tb-warn-f);color:var(--tb-warn)}
+.tb-neg{color:var(--tb-ko);font-weight:600}
+.tb-heat-wrap{overflow-x:auto}.tb-heat{border-collapse:separate;border-spacing:2px;font-size:.72rem;width:auto;min-width:0}
+.tb-heat th{font-weight:500;color:var(--gris-500);padding:2px 6px;background:none;text-transform:none;letter-spacing:0;font-size:.72rem;width:auto;text-align:right}.tb-heat td{width:2.2rem;height:1.6rem;text-align:center;border-radius:2px;font-variant-numeric:tabular-nums}
+.tb-liste{margin:0;padding-left:1.1rem;display:grid;gap:.35rem;font-size:.92rem}
+.tb-note,.tb-vide{font-size:.82rem;color:var(--gris-500);margin:.5rem 0 0}
+@media (max-width:760px){.tb-2col{grid-template-columns:minmax(0,1fr)}.tb-bh__l{grid-template-columns:minmax(0,7rem) minmax(0,1fr) auto}}
+</style>"""
+
+SCRIPT = """<script>
+(function(){var b=document.querySelectorAll('.tb-onglet');b.forEach(function(x){x.addEventListener('click',function(){
+b.forEach(function(y){y.setAttribute('aria-selected',y===x?'true':'false');document.getElementById('tb-'+y.dataset.cible).hidden=y!==x;});
+try{history.replaceState(null,'','#'+x.dataset.cible);}catch(e){}});});
+var h=location.hash.slice(1);if(h){var c=document.querySelector('.tb-onglet[data-cible="'+h+'"]');if(c)c.click();}})();
+</script>"""
+
+
+# ---------------------------------------------------------------------------
+#  Dépôt
+# ---------------------------------------------------------------------------
+
+
+def deposer(contenu):
+    from deploy_ci import connecter, existe, rendre_dossier
+    cibles = [p for p in (os.environ.get("DEPLOY_PATH_PROD", ""), os.environ.get("DEPLOY_PATH", "")) if p.strip()]
+    if not cibles:
+        sys.exit("DEPLOY_PATH_PROD / DEPLOY_PATH vides : rien à déposer.")
+    t, sftp = connecter()
+    try:
+        for c in cibles:
+            dossier = f"{c.rstrip('/')}/{DOSSIER_DISTANT}"
+            if not existe(sftp, c.rstrip("/")):
+                print(f"  {c} : dossier du site introuvable, ignoré")
+                continue
+            rendre_dossier(sftp, dossier)
+            with sftp.open(f"{dossier}/.htaccess", "w") as f:
+                f.write("# Données OpenFlyers : jamais servies directement.\nRequire all denied\n")
+            # Écriture puis renommage : la page ne lit jamais un fichier à moitié écrit.
+            with sftp.open(f"{dossier}/{FICHIER}.tmp", "w") as f:
+                f.write(contenu)
+            if existe(sftp, f"{dossier}/{FICHIER}"):
+                sftp.remove(f"{dossier}/{FICHIER}")
+            sftp.rename(f"{dossier}/{FICHIER}.tmp", f"{dossier}/{FICHIER}")
+            print(f"  déposé : {dossier}/{FICHIER} ({len(contenu) // 1024} Ko)")
+    finally:
+        sftp.close()
+        t.close()
+
+
+def main():
+    paris = ZoneInfo("Europe/Paris")
+    maintenant = dt.datetime.now(paris)
+    aujourdhui = maintenant.date()
+    if "--local" in sys.argv:
+        with open(sys.argv[sys.argv.index("--local") + 1], encoding="utf-8") as f:
+            donnees = json.load(f)
+        if "aujourdhui" in donnees:
+            aujourdhui = dt.date.fromisoformat(donnees["aujourdhui"])
+        A = analyser(donnees, aujourdhui)
+        with open(FICHIER, "w", encoding="utf-8") as f:
+            f.write(rendre(A, maintenant))
+        print(f"écrit : {FICHIER}")
+        return
+    print("Lecture de l'API OpenFlyers")
+    donnees = collecter(aujourdhui)
+    A = analyser(donnees, aujourdhui)
+    contenu = rendre(A, maintenant)
+    print("Dépôt sur le serveur")
+    deposer(contenu)
+
+
+if __name__ == "__main__":
+    main()

@@ -15,7 +15,7 @@ if (!empty($_COOKIE[session_name()]) && session_status() === PHP_SESSION_NONE) {
 $page        = $page        ?? 'index';
 /* Les pages ci-dessous n'ont pas de hero sombre : l'en-tête y prend un fond
    plein (burger foncé), sinon il reste transparent et posé sur le hero. */
-$avecHero    = !in_array($page, ['adherents', 'reinscription', 'preinscription', 'paiement-inscription', 'mot-de-passe-oublie', 'reinitialiser-mot-de-passe', 'merci', 'paiement', '404'], true);
+$avecHero    = !in_array($page, ['adherents', 'tableau-de-bord', 'reinscription', 'preinscription', 'paiement-inscription', 'mot-de-passe-oublie', 'reinitialiser-mot-de-passe', 'merci', 'paiement', '404'], true);
 $titre       = $titre       ?? (PAGES[$page]['titre'] ?? 'Saumur Air Club');
 $description = $description ?? 'Aéro-club de Saumur, aérodrome de Saumur Terrefort. '
              . 'Vols découverte et d’initiation, formation au pilotage, bons cadeaux.';
@@ -33,8 +33,8 @@ $imagePartage = $imagePartage ?? null;
 <title><?= e($titreComplet) ?></title>
 <meta name="description" content="<?= e($description) ?>">
 <link rel="canonical" href="<?= e(url_canonique()) ?>">
-<?php if (site_en_dev()): ?>
-<!-- Espace de developpement : jamais indexe. Bascule automatique en production
+<?php if (site_en_dev() || !empty($noindex)): ?>
+<!-- Espace de developpement (ou page privée qui le demande via $noindex) : jamais indexe. Bascule automatique en production
      (le mode est deduit du nom d'hote « dev. »). -->
 <meta name="robots" content="noindex, nofollow">
 <?php else: ?>
