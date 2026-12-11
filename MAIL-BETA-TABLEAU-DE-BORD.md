@@ -1,8 +1,8 @@
-**Objet :** Nouveau tableau de bord du club : votre avis en 5 minutes ?
+**Objet :** Nouveau tableau de bord OpenFlyers : votre avis en 5 minutes ?
 
 Bonjour,
 
-Vous avez désormais accès, en avant-première, à un **tableau de bord du club** dans votre espace adhérents : https://aeroclub-saumur.fr/tableau-de-bord (bouton doré « Tableau de bord (bêta) » une fois connecté).
+Vous avez désormais accès, en avant-première, à un **tableau de bord OpenFlyers** dans votre espace adhérents : https://aeroclub-saumur.fr/tableau-de-bord (bouton doré « Tableau de bord OpenFlyers (bêta) » une fois connecté).
 
 Il reprend chaque nuit les données d'OpenFlyers et les analyse :
 - **Synthèse** : heures de vol comparées à l'an dernier, projection de fin d'année, tendance.
