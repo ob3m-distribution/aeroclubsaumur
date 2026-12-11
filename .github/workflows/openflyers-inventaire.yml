@@ -9,7 +9,7 @@ on:
   # (GitHub ne propose le lancement manuel qu'une fois le fichier sur main).
   push:
     branches: [claude/flyers-api-wly2ep]
-    paths: [openflyers_ci.py, .github/workflows/openflyers-inventaire.yml]
+    paths: [openflyers_ci.py, openflyers_api.py, .github/workflows/openflyers-inventaire.yml]
   workflow_dispatch:
     inputs:
       generiques:
@@ -50,7 +50,8 @@ jobs:
           OF_CA_CERT: ${{ secrets.OF_CA_CERT }}
           OF_GENERIQUES: ${{ inputs.generiques || '1-300' }}
           OF_PERSONNALISES: ${{ inputs.personnalises || '1-60' }}
-        run: python openflyers_ci.py
+        # Au push : sonde des formats (pour écrire l'analyse) ; à la main : inventaire.
+        run: python openflyers_ci.py ${{ github.event_name == 'push' && '--sonde' || '' }}
 
       - name: Garder l'inventaire (30 jours)
         if: always()

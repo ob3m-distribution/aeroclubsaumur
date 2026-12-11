@@ -7,46 +7,25 @@ personnalisés du club), le script note s'il répond, ses colonnes et son
 nombre de lignes. Il n'écrit JAMAIS le contenu des lignes : ni nom de
 membre, ni montant ne sortent dans les journaux ou le résumé.
 
-L'API est en lecture seule : ce script ne modifie rien dans OpenFlyers.
+Mode --sonde : pour les rapports utiles au tableau de bord, décrit le
+FORMAT des valeurs (chiffres -> 9, lettres -> a) et ne montre en clair que
+les colonnes non personnelles listées dans VALEURS_PUBLIQUES (avions, types
+de vol, terrains…), afin d'écrire l'analyse sans exposer de donnée membre.
 
-Authentification (doc « API OpenFlyers ») : client OAuth2 « Client
-Credentials », certificat client mTLS (auth) sur chaque appel, et requêtes
-signées (en-têtes Digest + Signature, rsa-sha256) avec le certificat de
-signature.
-
-Variables d'environnement (secrets GitHub) :
-    OF_PLATEFORME     nom de la plateforme (ex. aeroclub-saumur)
-    OF_CLIENT_ID, OF_CLIENT_SECRET
-    OF_AUTH_CERT, OF_AUTH_KEY     certificat et clé mTLS (PEM)
-    OF_SIGN_CERT, OF_SIGN_KEY     certificat et clé de signature (PEM)
-    OF_CA_CERT                    autorité de certification OpenFlyers (PEM)
-Entrées :
+Secrets : voir openflyers_api.py. Entrées :
     OF_GENERIQUES       plages de numéros de rapports de la bibliothèque, ex. "1-300"
     OF_PERSONNALISES    plages de numéros de rapports du club, ex. "1-60"
 """
-import base64
-import csv
+import collections
 import datetime as dt
-import email.utils
-import hashlib
-import io
-import json
 import os
+import re
 import sys
-import tempfile
 import time
-from urllib.parse import urlencode, urlsplit
 
-import certifi
-import requests
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding
+from openflyers_api import OpenFlyers, colonnes_et_nombre, extraire_csv
 
-PLATEFORME = os.environ.get("OF_PLATEFORME", "aeroclub-saumur").strip("/")
-BASE = f"https://openflyers.com/{PLATEFORME}/oauth"
 SORTIE = "inventaire-openflyers.md"
-
 AUJOURDHUI = dt.date.today()
 # Valeurs passées à tous les rapports : chacun ne lit que celles qu'il
 # attend (noms tirés de la doc, section replacementList).
@@ -60,113 +39,18 @@ PARAMETRES = {
     "accountingId": 1,
 }
 
-
-def fichier_pem(nom):
-    contenu = os.environ.get(nom, "").strip()
-    if not contenu:
-        sys.exit(f"Secret manquant : {nom}")
-    f = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False)
-    f.write(contenu + "\n")
-    f.close()
-    os.chmod(f.name, 0o600)
-    return f.name
-
-
-AUTH = (fichier_pem("OF_AUTH_CERT"), fichier_pem("OF_AUTH_KEY"))
-# Le serveur présente un certificat public : on garde les autorités
-# habituelles (certifi) et on y ajoute celle d'OpenFlyers, comme le
-# recommande la doc (ajout au magasin système, pas remplacement).
-CA = tempfile.NamedTemporaryFile("w", suffix=".pem", delete=False).name
-with open(CA, "w") as f:
-    f.write(open(certifi.where()).read() + "\n" + open(fichier_pem("OF_CA_CERT")).read())
-with open(fichier_pem("OF_SIGN_KEY"), "rb") as f:
-    CLE_SIGNATURE = serialization.load_pem_private_key(f.read(), password=None)
-with open(fichier_pem("OF_SIGN_CERT"), "rb") as f:
-    # keyId = empreinte SHA-1 du certificat de signature (doc OpenFlyers)
-    KEY_ID = x509.load_pem_x509_certificate(f.read()).fingerprint(hashes.SHA1()).hex()
-
-
-def corps_formulaire(donnees):
-    """Équivalent de http_build_query (tableaux imbriqués compris)."""
-    plat = []
-    for cle, val in donnees.items():
-        if isinstance(val, dict):
-            plat += [(f"{cle}[{k}]", v) for k, v in val.items()]
-        else:
-            plat.append((cle, val))
-    return urlencode(plat)
-
-
-def post(fichier, donnees, jeton=None):
-    url = f"{BASE}/{fichier}"
-    corps = corps_formulaire(donnees).encode()
-    morceaux = urlsplit(url)
-    entetes = {
-        "Host": morceaux.netloc,
-        "Date": email.utils.formatdate(usegmt=True),
-        "Content-Type": "application/x-www-form-urlencoded",
-        "Digest": "SHA-256=" + base64.b64encode(hashlib.sha256(corps).digest()).decode(),
-        "Accept": "application/json",
-    }
-    signes = [("(request-target)", f"post {morceaux.path}")] + [
-        (n.lower(), entetes[n]) for n in ("Host", "Date", "Content-Type", "Digest")
-    ]
-    chaine = "\n".join(f"{n}: {v}" for n, v in signes).encode()
-    signature = base64.b64encode(
-        CLE_SIGNATURE.sign(chaine, padding.PKCS1v15(), hashes.SHA256())
-    ).decode()
-    entetes["Signature"] = (
-        f'keyId="{KEY_ID}",algorithm="rsa-sha256",'
-        f'headers="{" ".join(n for n, _ in signes)}",signature="{signature}"'
-    )
-    if jeton:
-        entetes["Authorization"] = jeton
-    return requests.post(url, data=corps, headers=entetes, cert=AUTH, verify=CA, timeout=60)
-
-
-def jeton():
-    r = post("access_token.php", {
-        "grant_type": "client_credentials",
-        "client_id": os.environ["OF_CLIENT_ID"],
-        "client_secret": os.environ["OF_CLIENT_SECRET"],
-        "scope": "genericreports.readonly reports.readonly",
-    })
-    if r.status_code != 200:
-        sys.exit(f"Jeton refusé : HTTP {r.status_code} {r.text[:300]}")
-    j = r.json()
-    print(f"Jeton obtenu (expire dans {j.get('expires_in')} s)")
-    return f"{j.get('token_type', 'Bearer')} {j['access_token']}"
-
-
-def extraire_csv(texte):
-    """La doc dit « CSV dans un conteneur JSON » sans nommer le champ :
-    on accepte une chaîne JSON, ou le premier champ texte qui ressemble à un CSV."""
-    try:
-        val = json.loads(texte)
-    except ValueError:
-        return texte, "brut"
-    if isinstance(val, str):
-        return val, "chaine JSON"
-    if isinstance(val, dict):
-        for cle, v in val.items():
-            if isinstance(v, str) and ("\n" in v or ";" in v):
-                return v, f"champ « {cle} »"
-        return None, "JSON sans CSV (clés : " + ", ".join(map(str, val)) + ")"
-    return None, f"JSON {type(val).__name__}"
-
-
-def decrire(csv_texte):
-    """Colonnes et nombre de lignes, sans jamais lire le contenu au-delà."""
-    echantillon = csv_texte[:4096]
-    try:
-        dialecte = csv.Sniffer().sniff(echantillon, delimiters=";,\t|")
-    except csv.Error:
-        dialecte = csv.excel
-        dialecte.delimiter = ";"
-    lignes = list(csv.reader(io.StringIO(csv_texte), dialecte))
-    if not lignes:
-        return [], 0
-    return lignes[0], max(len(lignes) - 1, 0)
+# Colonnes dont les valeurs ne désignent personne : affichables en clair.
+VALEURS_PUBLIQUES = {
+    "Ressource", "Solo / DC", "Type d'activité", "Départ", "Arrivée", "Validité",
+    "Profil", "Expiré", "Immat", "label", "Type de compte", "Type_vol", "TYPE", "YEAR",
+    "Resource name", "Nom de la ressource", "name", "Sex", "Sexe", "ICAO", "Name", "NAME",
+    "Réservoir", "Type de ressource", "Produit", "months", "account_name", "Num",
+    "Solo_DC", "Pays", "Jeune", "Adulte", "Young", "Instruction", "CallSign", "Tank",
+    "activity_type_id", "aircraft_id", "departure_icao_id", "arrival_icao_id", "validated",
+    "airborne", "people_onboard", "landing_number", "id",
+}
+# Colonnes jamais décrites, même masquées (secrets).
+INTERDITES = {"Clé secrète utilisateur Carnet.aero", "Identifiant de l'agenda google"}
 
 
 def plages(texte):
@@ -175,15 +59,10 @@ def plages(texte):
         yield from range(int(debut), int(fin or debut) + 1)
 
 
-def inventorier(type_ressource, numeros, jeton_):
+def inventorier(of, personnalise, numeros):
     trouves, refus = [], {}
     for n in numeros:
-        r = post("resources.php", {
-            "resource_type": type_ressource,
-            "client_id": os.environ["OF_CLIENT_ID"],
-            "report_id": n,
-            "replacementList": PARAMETRES,
-        }, jeton_)
+        r = of.brut(n, PARAMETRES, personnalise)
         if r.status_code != 200:
             refus.setdefault(r.status_code, []).append(n)
             continue
@@ -191,34 +70,81 @@ def inventorier(type_ressource, numeros, jeton_):
         if csv_texte is None:
             trouves.append((n, forme, [], 0))
         else:
-            colonnes, nb = decrire(csv_texte)
+            colonnes, nb = colonnes_et_nombre(csv_texte)
             trouves.append((n, forme, colonnes, nb))
         time.sleep(0.2)
     return trouves, refus
 
 
-def main():
-    jeton_ = jeton()
-    md = [f"# Inventaire OpenFlyers · {PLATEFORME} · {AUJOURDHUI:%d/%m/%Y}", "",
-          "Colonnes et nombre de lignes seulement : aucun contenu n'est affiché.", ""]
-    for titre, type_ressource, variable in (
-        ("Rapports de la bibliothèque (generic_report)", "generic_report", "OF_GENERIQUES"),
-        ("Rapports personnalisés du club (report)", "report", "OF_PERSONNALISES"),
-    ):
-        numeros = list(plages(os.environ.get(variable, "")))
-        if not numeros:
+def masque(v):
+    return re.sub(r"[A-Za-zÀ-ÿ]+", "a", re.sub(r"\d", "9", v))[:40]
+
+
+def sonder(of):
+    an = AUJOURDHUI.year
+    demandes = [
+        (95, {}), (95, {"year": an - 1, "startDate": f"{an-1}-01-01", "endDate": f"{an-1}-12-31"}),
+        (95, {"year": an - 2, "startDate": f"{an-2}-01-01", "endDate": f"{an-2}-12-31"}),
+        (62, {}), (101, {}), (110, {}), (155, {}), (165, {}), (50, {}), (51, {}), (173, {}),
+        (130, {}), (131, {}), (132, {}), (144, {}), (106, {}), (21, {}), (22, {}), (108, {}),
+        (171, {}), (3, {}), (4, {}), (49, {}), (56, {}), (98, {}), (118, {}), (119, {}), (120, {}),
+        (121, {}), (133, {}), (134, {}), (137, {}), (139, {}), (148, {}), (150, {}), (151, {}),
+        (152, {}), (153, {}), (154, {}), (156, {}), (158, {}), (159, {}), (160, {}), (172, {}),
+    ]
+    md = [f"# Sonde OpenFlyers · {AUJOURDHUI:%d/%m/%Y}", "",
+          "Formats masqués (9 = chiffre, a = lettres). Valeurs en clair : colonnes non personnelles seulement.", ""]
+    for n, extra in demandes:
+        p = dict(PARAMETRES, **extra)
+        try:
+            lignes = of.rapport(n, p)
+        except RuntimeError as e:
+            md += [f"## {n} {extra or ''}", f"Erreur : {e}", ""]
             continue
-        trouves, refus = inventorier(type_ressource, numeros, jeton_)
-        md += [f"## {titre}", "", f"{len(trouves)} rapports lisibles sur {len(numeros)} numéros essayés.", ""]
-        if trouves:
-            md += ["| N° | Lignes | Colonnes | Format |", "|---:|---:|---|---|"]
-            for n, forme, colonnes, nb in trouves:
-                md.append(f"| {n} | {nb} | {', '.join(colonnes) or '—'} | {forme} |")
-            md.append("")
-        for code, liste in sorted(refus.items()):
-            md.append(f"- HTTP {code} : {len(liste)} numéros ({liste[0]}…{liste[-1]})")
+        md += [f"## {n} {extra or ''} — {len(lignes)} lignes", ""]
+        if not lignes:
+            continue
+        for col in lignes[0].keys():
+            if col in INTERDITES or col is None:
+                continue
+            vals = [(l.get(col) or "").strip() for l in lignes]
+            vides = sum(1 for v in vals if not v)
+            if col in VALEURS_PUBLIQUES:
+                top = collections.Counter(v for v in vals if v).most_common(25)
+                desc = "; ".join(f"{v} ×{c}" for v, c in top)
+            else:
+                formes = collections.Counter(masque(v) for v in vals if v).most_common(4)
+                desc = "formes : " + "; ".join(f"`{f}` ×{c}" for f, c in formes)
+            md.append(f"- **{col}** ({vides} vides) : {desc}")
         md.append("")
-    texte = "\n".join(md)
+    return "\n".join(md)
+
+
+def main():
+    of = OpenFlyers()
+    of.obtenir_jeton()
+    if "--sonde" in sys.argv:
+        texte = sonder(of)
+    else:
+        md = [f"# Inventaire OpenFlyers · {of.plateforme} · {AUJOURDHUI:%d/%m/%Y}", "",
+              "Colonnes et nombre de lignes seulement : aucun contenu n'est affiché.", ""]
+        for titre, personnalise, variable in (
+            ("Rapports de la bibliothèque (generic_report)", False, "OF_GENERIQUES"),
+            ("Rapports personnalisés du club (report)", True, "OF_PERSONNALISES"),
+        ):
+            numeros = list(plages(os.environ.get(variable, "")))
+            if not numeros:
+                continue
+            trouves, refus = inventorier(of, personnalise, numeros)
+            md += [f"## {titre}", "", f"{len(trouves)} rapports lisibles sur {len(numeros)} numéros essayés.", ""]
+            if trouves:
+                md += ["| N° | Lignes | Colonnes | Format |", "|---:|---:|---|---|"]
+                for n, forme, colonnes, nb in trouves:
+                    md.append(f"| {n} | {nb} | {', '.join(colonnes) or '—'} | {forme} |")
+                md.append("")
+            for code, liste in sorted(refus.items()):
+                md.append(f"- HTTP {code} : {len(liste)} numéros ({liste[0]}…{liste[-1]})")
+            md.append("")
+        texte = "\n".join(md)
     with open(SORTIE, "w", encoding="utf-8") as f:
         f.write(texte)
     resume = os.environ.get("GITHUB_STEP_SUMMARY")
