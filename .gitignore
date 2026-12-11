@@ -15,6 +15,8 @@ site/docs-inscriptions/*
 site/docs-adherents/*
 !site/docs-adherents/.htaccess
 site/uploads/
+site/donnees-openflyers/*
+!site/donnees-openflyers/.htaccess
 
 # ------------------------------------------------------------------
 #  Sauvegarde de l'ancien site & dumps de données réelles

@@ -1,0 +1,53 @@
+name: Tableau de bord OpenFlyers
+
+# Chaque nuit : lit l'API OpenFlyers (lecture seule), analyse les données et
+# dépose le tableau de bord du bureau dans site/donnees-openflyers/ (prod et
+# dev), dossier fermé au web. Voir openflyers_sync.py.
+
+on:
+  schedule:
+    # 3h15 UTC = 4h15 heure de Paris en hiver, 5h15 en été.
+    - cron: "15 3 * * *"
+  workflow_dispatch: {}
+  # Aussi au push de la branche de travail tant que le workflow n'est pas sur main.
+  push:
+    branches: [claude/flyers-api-wly2ep]
+    paths: [openflyers_sync.py, openflyers_api.py, .github/workflows/openflyers-tableau.yml]
+
+concurrency:
+  group: openflyers-tableau
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  tableau:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Installer les dépendances
+        run: pip install requests cryptography certifi paramiko
+
+      - name: Lire OpenFlyers, analyser, déposer
+        env:
+          OF_PLATEFORME: aeroclub-saumur
+          OF_CLIENT_ID: ${{ secrets.OF_CLIENT_ID }}
+          OF_CLIENT_SECRET: ${{ secrets.OF_CLIENT_SECRET }}
+          OF_AUTH_CERT: ${{ secrets.OF_AUTH_CERT }}
+          OF_AUTH_KEY: ${{ secrets.OF_AUTH_KEY }}
+          OF_SIGN_CERT: ${{ secrets.OF_SIGN_CERT }}
+          OF_SIGN_KEY: ${{ secrets.OF_SIGN_KEY }}
+          OF_CA_CERT: ${{ secrets.OF_CA_CERT }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PASSWORD: ${{ secrets.DEPLOY_PASSWORD }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          DEPLOY_PATH_PROD: ${{ secrets.DEPLOY_PATH_PROD }}
+        run: python openflyers_sync.py

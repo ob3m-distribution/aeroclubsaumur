@@ -5,6 +5,7 @@ require_once __DIR__ . '/inc/mail.php';
 require_once __DIR__ . '/inc/biblio-adherents.php';
 require_once __DIR__ . '/inc/documents-membre.php';
 require_once __DIR__ . '/inc/coordonnees-membre.php';
+require_once __DIR__ . '/inc/openflyers.php';
 session_demarrer();
 
 $page = 'adherents';
@@ -236,6 +237,7 @@ require __DIR__ . '/inc/header.php';
     </div>
     <div class="bib-hero__actions">
       <a class="bouton" href="/reinscription">Réinscription <?= COTISATION_ANNEE ?></a>
+      <?php if (openflyers_acces($membre)): ?><a class="bouton bouton--or" href="<?= e(url('tableau-de-bord')) ?>">Tableau de bord (bêta)</a><?php endif; ?>
       <?php if ($aAccesBO): ?><a class="bouton bouton--fantome" href="/admin/">Back-office</a><?php endif; ?>
       <a class="bouton bouton--fantome" href="<?= e(url('adherents')) ?>?deconnexion=1">Se déconnecter</a>
     </div>
