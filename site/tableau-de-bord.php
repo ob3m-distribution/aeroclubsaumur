@@ -4,8 +4,8 @@ require_once __DIR__ . '/inc/openflyers.php';
 
 session_demarrer();
 $page = 'tableau-de-bord';
-$titre = 'Tableau de bord du club';
-$description = 'Tableau de bord du Saumur Air Club, données OpenFlyers (accès réservé).';
+$titre = 'Tableau de bord OpenFlyers';
+$description = 'Tableau de bord OpenFlyers du Saumur Air Club (accès réservé).';
 $noindex = true;
 
 $membre = membre_connecte();
@@ -41,7 +41,7 @@ require __DIR__ . '/inc/header.php';
   <div class="conteneur bib-hero__in">
     <div>
       <p class="surtitre">Espace adhérents · Bêta réservée au bureau</p>
-      <h1>Tableau de bord du club</h1>
+      <h1>Tableau de bord OpenFlyers</h1>
     </div>
     <div class="bib-hero__actions">
       <a class="bouton bouton--fantome" href="<?= e(url('adherents')) ?>">Retour à l’espace adhérents</a>

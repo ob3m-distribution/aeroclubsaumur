@@ -237,7 +237,7 @@ require __DIR__ . '/inc/header.php';
     </div>
     <div class="bib-hero__actions">
       <a class="bouton" href="/reinscription">Réinscription <?= COTISATION_ANNEE ?></a>
-      <?php if (openflyers_acces($membre)): ?><a class="bouton bouton--or" href="<?= e(url('tableau-de-bord')) ?>">Tableau de bord (bêta)</a><?php endif; ?>
+      <?php if (openflyers_acces($membre)): ?><a class="bouton bouton--or" href="<?= e(url('tableau-de-bord')) ?>">Tableau de bord OpenFlyers (bêta)</a><?php endif; ?>
       <?php if ($aAccesBO): ?><a class="bouton bouton--fantome" href="/admin/">Back-office</a><?php endif; ?>
       <a class="bouton bouton--fantome" href="<?= e(url('adherents')) ?>?deconnexion=1">Se déconnecter</a>
     </div>
