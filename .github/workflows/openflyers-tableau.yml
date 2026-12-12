@@ -9,9 +9,9 @@ on:
     # 3h15 UTC = 4h15 heure de Paris en hiver, 5h15 en été.
     - cron: "15 3 * * *"
   workflow_dispatch: {}
-  # Aussi au push de la branche de travail tant que le workflow n'est pas sur main.
+  # Et après chaque modification de l'analyse arrivée sur main.
   push:
-    branches: [claude/flyers-api-wly2ep]
+    branches: [main]
     paths: [openflyers_sync.py, openflyers_api.py, .github/workflows/openflyers-tableau.yml]
 
 concurrency:

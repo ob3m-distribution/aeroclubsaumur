@@ -274,6 +274,7 @@ def analyser(d, aujourdhui):
         nb = sum(1 for v in vn if v["avion"] == av)
         jours = len({v["date"].date() for v in vn if v["avion"] == av})
         flotte.append({"avion": av, "min": mn, "min_n1": mn1, "vols": nb,
+                       "mois": [sum(v["min"] for v in vn if v["avion"] == av and v["date"].month == m) / 60 for m in range(1, 13)],
                        "duree": mn / nb if nb else 0, "jours": jours, "taux_jours": jours / jours_ecoules})
     A["flotte"] = sorted(flotte, key=lambda x: -x["min"])
     A["cellule"] = [(r.get("Nom", ""), r.get("Heures totales cellule", "")) for r in d.get("cellule", [])]
@@ -466,72 +467,230 @@ def analyser(d, aujourdhui):
 
 
 # ---------------------------------------------------------------------------
-#  Graphiques SVG (lisibles sans bibliothèque, couleurs du site)
+#  Graphiques SVG (sans bibliothèque, aux couleurs du site)
+#  Bleu nuit = année en cours, bleu ciel = an dernier, or = repères.
 # ---------------------------------------------------------------------------
 
+PALETTE = ["#14294D", "#5B9BD5", "#B08D2C", "#AED0EC", "#D8BC6A", "#78859A", "#1C5A8C", "#8C6E1F"]
+_ids = [0]
 
-def svg_barres_groupees(series, etiquettes, unite="h", hauteur=230, largeur=720):
-    """series : [(libellé, couleur, [valeurs])] ; une valeur None n'est pas tracée."""
-    g, b, t = 44, 28, 18
-    vmax = max([v for _, _, vs in series for v in vs if v is not None] + [1])
-    pas = 10 ** math.floor(math.log10(vmax)) if vmax > 0 else 1
-    haut = math.ceil(vmax / pas) * pas
-    if haut / pas > 6:
-        pas *= 2
-        haut = math.ceil(vmax / pas) * pas
-    n, k = len(etiquettes), len(series)
-    larg_groupe = (largeur - g - 8) / n
-    lb = min(18, (larg_groupe - 6) / k)
-    out = ['<div class="tb-graph">' + f'<svg class="tb-svg" viewBox="0 0 {largeur} {hauteur}" role="img">']
-    y_ = lambda v: hauteur - b - v / haut * (hauteur - b - t)
+
+def _id(prefixe):
+    _ids[0] += 1
+    return f"{prefixe}{_ids[0]}"
+
+
+def _echelle(vmax, crans=5):
+    """Pas « rond » et sommet d'axe pour ~crans graduations."""
+    if vmax <= 0:
+        return 1, 1
+    brut = vmax / crans
+    p = 10 ** math.floor(math.log10(brut))
+    pas = next(m * p for m in (1, 2, 2.5, 5, 10) if m * p >= brut)
+    return pas, math.ceil(vmax / pas) * pas
+
+
+def _court(v):
+    """1 234 -> « 1,2 k » au-delà de 10 000, sinon entier."""
+    return f"{fr(v / 1000, 1)} k" if abs(v) >= 10000 else fr(v)
+
+
+def _degrade(id_, haut, bas, op_haut=1, op_bas=1, vertical=True):
+    x2, y2 = ("0", "1") if vertical else ("1", "0")
+    return (f'<linearGradient id="{id_}" x1="0" y1="0" x2="{x2}" y2="{y2}">'
+            f'<stop offset="0" stop-color="{haut}" stop-opacity="{op_haut}"/>'
+            f'<stop offset="1" stop-color="{bas}" stop-opacity="{op_bas}"/></linearGradient>')
+
+
+def _barre(x, y, l, hgt, r=4):
+    """Rectangle aux coins supérieurs arrondis."""
+    r = min(r, l / 2, hgt)
+    return (f"M{x:.1f},{y + hgt:.1f}V{y + r:.1f}Q{x:.1f},{y:.1f} {x + r:.1f},{y:.1f}"
+            f"H{x + l - r:.1f}Q{x + l:.1f},{y:.1f} {x + l:.1f},{y + r:.1f}V{y + hgt:.1f}Z")
+
+
+def _lisse(pts):
+    """Polyligne -> courbe de Bézier douce (Catmull-Rom)."""
+    if len(pts) < 3:
+        return "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+    d = f"M{pts[0][0]:.1f},{pts[0][1]:.1f}"
+    for i in range(len(pts) - 1):
+        p0, p1, p2 = pts[max(i - 1, 0)], pts[i], pts[i + 1]
+        p3 = pts[min(i + 2, len(pts) - 1)]
+        c1 = (p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6)
+        c2 = (p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6)
+        d += f"C{c1[0]:.1f},{c1[1]:.1f} {c2[0]:.1f},{c2[1]:.1f} {p2[0]:.1f},{p2[1]:.1f}"
+    return d
+
+
+def _ouvrir(largeur, hauteur, defs=""):
+    return ['<div class="tb-graph">' + f'<svg class="tb-svg" viewBox="0 0 {largeur} {hauteur}" role="img">'
+            + (f"<defs>{defs}</defs>" if defs else "")]
+
+
+def svg_mois(n, n1, etiquettes, an, unite="h", hauteur=270, largeur=760, fmt=None, en_cours=None):
+    """Barres mensuelles : l'an dernier en fond clair, l'année en cours par-dessus,
+    valeur au-dessus et évolution sous chaque mois."""
+    fmt = fmt or (lambda v: fr(v))
+    g, b, t = 46, 50, 26
+    vmax = max([v for v in n + (n1 or []) if v is not None] + [1])
+    pas, haut = _echelle(vmax)
+    gid, gid1 = _id("gn"), _id("gm")
+    out = _ouvrir(largeur, hauteur, _degrade(gid, "#2B4A7E", "#14294D") + _degrade(gid1, "#C9DDF0", "#AED0EC"))
+    Y = lambda v: hauteur - b - v / haut * (hauteur - b - t)
     v = 0
     while v <= haut + 1e-9:
-        y = y_(v)
-        out.append(f'<line x1="{g}" x2="{largeur-4}" y1="{y:.1f}" y2="{y:.1f}" class="tb-grille"/>'
-                   f'<text x="{g-6}" y="{y+4:.1f}" text-anchor="end" class="tb-axe">{fr(v)}</text>')
+        out.append(f'<line x1="{g}" x2="{largeur-6}" y1="{Y(v):.1f}" y2="{Y(v):.1f}" class="tb-grille"/>'
+                   f'<text x="{g-8}" y="{Y(v)+4:.1f}" text-anchor="end" class="tb-axe">{_court(v)}</text>')
         v += pas
+    lg = (largeur - g - 10) / len(etiquettes)
     for i, lib in enumerate(etiquettes):
-        x0 = g + 4 + i * larg_groupe + (larg_groupe - lb * k) / 2
-        for j, (nom, coul, vs) in enumerate(series):
-            val = vs[i]
-            if val is None:
-                continue
-            y = y_(val)
-            out.append(f'<rect x="{x0 + j*lb:.1f}" y="{y:.1f}" width="{lb-2:.1f}" height="{hauteur-b-y:.1f}" rx="2" fill="{coul}">'
-                       f'<title>{e(nom)} · {e(lib)} : {fr(val, 0)} {unite}</title></rect>')
-        out.append(f'<text x="{g + 4 + i*larg_groupe + larg_groupe/2:.1f}" y="{hauteur-9}" text-anchor="middle" class="tb-axe">{e(lib)}</text>')
+        cx = g + 5 + i * lg + lg / 2
+        if n1 and n1[i]:
+            l1 = lg * .72
+            out.append(f'<path d="{_barre(cx - l1/2, Y(n1[i]), l1, hauteur - b - Y(n1[i]), 5)}" fill="url(#{gid1})">'
+                       f'<title>{an-1} · {e(lib)} : {fmt(n1[i])} {unite}</title></path>')
+        if n[i] is not None:
+            l0 = lg * .42
+            out.append(f'<path d="{_barre(cx - l0/2, Y(n[i]), l0, hauteur - b - Y(n[i]), 4)}" fill="url(#{gid})">'
+                       f'<title>{an} · {e(lib)} : {fmt(n[i])} {unite}</title></path>')
+            out.append(f'<text x="{cx:.1f}" y="{Y(n[i]) - 6:.1f}" text-anchor="middle" class="tb-val">{_court(n[i])}</text>')
+            if i == en_cours:
+                out.append(f'<text x="{cx:.1f}" y="{hauteur - 12}" text-anchor="middle" class="tb-axe">en cours</text>')
+            elif n1 and n1[i]:
+                ev = n[i] / n1[i] - 1
+                out.append(f'<text x="{cx:.1f}" y="{hauteur - 12}" text-anchor="middle" class="tb-ev tb-ev--{"ok" if ev >= 0 else "ko"}">'
+                           f'{"▲" if ev >= 0 else "▼"} {fr(abs(ev) * 100)} %</text>')
+        out.append(f'<text x="{cx:.1f}" y="{hauteur - 30}" text-anchor="middle" class="tb-axe">{e(lib)}</text>')
     out.append("</svg></div>")
-    return "".join(out) + legende([(n, c) for n, c, _ in series])
+    leg = [(str(an), "#14294D")] + ([(f"{an-1}", "#AED0EC")] if n1 else [])
+    return "".join(out) + legende(leg)
 
 
-def svg_courbes(series, aujourdhui_j, hauteur=250, largeur=720):
-    """Cumul d'heures jour par jour : series = [(libellé, couleur, [minutes cumulées ×366], épaisseur)]."""
-    g, b, t = 52, 28, 14
-    vmax = max([s[2][-1] for s in series] + [60]) / 60
-    pas = 10 ** math.floor(math.log10(vmax))
-    haut = math.ceil(vmax / pas) * pas
-    if haut / pas > 6:
-        pas *= 2
-        haut = math.ceil(vmax / pas) * pas
-    X = lambda j: g + (j / 365) * (largeur - g - 8)
+def svg_cumul(series, aujourdhui_j, projection=None, hauteur=300, largeur=760):
+    """Heures cumulées : series = [(libellé, couleur, cumul ×366, jusqu'au jour, style)]
+    style : 'plein' (aire en dégradé), 'ligne', 'pointille'."""
+    g, b, t, d = 54, 30, 22, 96
+    vmax = max([s[2][s[3] - 1] for s in series] + [projection or 0, 60]) / 60
+    pas, haut = _echelle(vmax)
+    X = lambda j: g + (j / 365) * (largeur - g - d)
     Y = lambda v: hauteur - b - (v / 60) / haut * (hauteur - b - t)
-    out = ['<div class="tb-graph">' + f'<svg class="tb-svg" viewBox="0 0 {largeur} {hauteur}" role="img">']
+    gid = _id("ga")
+    out = _ouvrir(largeur, hauteur, _degrade(gid, "#14294D", "#14294D", .28, 0))
     v = 0
     while v <= haut + 1e-9:
         y = hauteur - b - v / haut * (hauteur - b - t)
-        out.append(f'<line x1="{g}" x2="{largeur-4}" y1="{y:.1f}" y2="{y:.1f}" class="tb-grille"/>'
-                   f'<text x="{g-6}" y="{y+4:.1f}" text-anchor="end" class="tb-axe">{fr(v)} h</text>')
+        out.append(f'<line x1="{g}" x2="{largeur-d+6}" y1="{y:.1f}" y2="{y:.1f}" class="tb-grille"/>'
+                   f'<text x="{g-8}" y="{y+4:.1f}" text-anchor="end" class="tb-axe">{fr(v)} h</text>')
         v += pas
     for m in range(12):
         j = (dt.date(2023, m + 1, 1) - dt.date(2023, 1, 1)).days
-        out.append(f'<text x="{X(j)+14:.1f}" y="{hauteur-9}" text-anchor="middle" class="tb-axe">{MOIS[m]}</text>')
-    for nom, coul, cum, ep, jusqu in series:
-        pts = " ".join(f"{X(j):.1f},{Y(cum[j]):.1f}" for j in range(0, jusqu, 3)) + f" {X(jusqu-1):.1f},{Y(cum[jusqu-1]):.1f}"
-        out.append(f'<polyline points="{pts}" fill="none" stroke="{coul}" stroke-width="{ep}" stroke-linejoin="round"/>')
-        out.append(f'<circle cx="{X(jusqu-1):.1f}" cy="{Y(cum[jusqu-1]):.1f}" r="3.5" fill="{coul}"><title>{e(nom)} : {h(cum[jusqu-1])}</title></circle>')
-    out.append(f'<line x1="{X(aujourdhui_j):.1f}" x2="{X(aujourdhui_j):.1f}" y1="{t}" y2="{hauteur-b}" stroke="#B08D2C" stroke-dasharray="3 3"/>')
+        out.append(f'<line x1="{X(j):.1f}" x2="{X(j):.1f}" y1="{hauteur-b}" y2="{hauteur-b+4}" class="tb-grille"/>'
+                   f'<text x="{X(j)+15:.1f}" y="{hauteur-10}" text-anchor="middle" class="tb-axe">{MOIS[m]}</text>')
+    etiquettes = []
+    for nom, coul, cum, jusqu, style in series:
+        pts = [(X(j), Y(cum[j])) for j in range(0, jusqu, 7)] + [(X(jusqu - 1), Y(cum[jusqu - 1]))]
+        chemin = _lisse(pts)
+        if style == "plein":
+            out.append(f'<path d="{chemin}L{X(jusqu-1):.1f},{hauteur-b}L{X(0):.1f},{hauteur-b}Z" fill="url(#{gid})"/>')
+        dash = ' stroke-dasharray="5 5"' if style == "pointille" else ""
+        ep = 3.5 if style == "plein" else 2.4
+        out.append(f'<path d="{chemin}" fill="none" stroke="{coul}" stroke-width="{ep}" stroke-linecap="round"{dash}/>')
+        fx, fy = X(jusqu - 1), Y(cum[jusqu - 1])
+        out.append(f'<circle cx="{fx:.1f}" cy="{fy:.1f}" r="{5 if style == "plein" else 3.5}" fill="#fff" stroke="{coul}" stroke-width="2.5">'
+                   f'<title>{e(nom)} : {h(cum[jusqu-1])}</title></circle>')
+        if jusqu >= 365:
+            etiquettes.append((fy, nom, cum[jusqu - 1], coul))
+    if projection:
+        x0, y0 = X(aujourdhui_j - 1), Y(series[-1][2][aujourdhui_j - 1])
+        out.append(f'<path d="M{x0:.1f},{y0:.1f}L{X(365):.1f},{Y(projection):.1f}" stroke="#14294D" stroke-width="2" stroke-dasharray="2 5" stroke-linecap="round" fill="none"/>'
+                   f'<circle cx="{X(365):.1f}" cy="{Y(projection):.1f}" r="3.5" fill="#14294D"/>')
+        etiquettes.append((Y(projection), f"{series[-1][0]} projeté", projection, "#14294D"))
+    # Étiquettes de fin de courbe, écartées pour ne pas se chevaucher
+    etiquettes.sort()
+    dernier = -99
+    for y, nom, val, coul in etiquettes:
+        y = max(y, dernier + 32)
+        dernier = y
+        out.append(f'<text x="{largeur-d+12}" y="{y-2:.1f}" class="tb-fin" fill="{coul}">{e(nom)}</text>'
+                   f'<text x="{largeur-d+12}" y="{y+12:.1f}" class="tb-fin-v">{hh(val)}</text>')
+    xa = X(aujourdhui_j)
+    out.append(f'<line x1="{xa:.1f}" x2="{xa:.1f}" y1="{t-8}" y2="{hauteur-b}" stroke="#B08D2C" stroke-width="1.5" stroke-dasharray="3 3"/>'
+               f'<rect x="{xa-34:.1f}" y="{t-20}" width="68" height="17" rx="8.5" fill="#B08D2C"/>'
+               f'<text x="{xa:.1f}" y="{t-8}" text-anchor="middle" class="tb-badge">aujourd’hui</text>')
     out.append("</svg></div>")
-    return "".join(out) + legende([(s[0], s[1]) for s in series] + [("aujourd’hui", "#B08D2C")])
+    return "".join(out)
+
+
+def svg_colonnes(items, unite_fmt, couleur="#5B9BD5", accent=None, hauteur=220, largeur=520):
+    """Colonnes simples (historique, tranches) : items = [(libellé, valeur)] ; accent = libellé mis en avant."""
+    if not items:
+        return '<p class="tb-vide">Aucune donnée.</p>'
+    g, b, t = 10, 30, 24
+    vmax = max(v for _, v in items) or 1
+    lg = (largeur - 2 * g) / len(items)
+    gid, gid2 = _id("gc"), _id("gc")
+    out = _ouvrir(largeur, hauteur, _degrade(gid, couleur, couleur, 1, .55) + _degrade(gid2, "#2B4A7E", "#14294D"))
+    out.append(f'<line x1="{g}" x2="{largeur-g}" y1="{hauteur-b}" y2="{hauteur-b}" class="tb-grille"/>')
+    for i, (lib, v) in enumerate(items):
+        hgt = v / vmax * (hauteur - b - t)
+        x = g + i * lg + lg * .18
+        fill = f"url(#{gid2})" if lib == accent else f"url(#{gid})"
+        out.append(f'<path d="{_barre(x, hauteur - b - hgt, lg * .64, max(hgt, .5), 5)}" fill="{fill}"><title>{e(lib)} : {unite_fmt(v)}</title></path>'
+                   f'<text x="{x + lg*.32:.1f}" y="{hauteur-b-hgt-6:.1f}" text-anchor="middle" class="tb-val">{unite_fmt(v)}</text>'
+                   f'<text x="{x + lg*.32:.1f}" y="{hauteur-10}" text-anchor="middle" class="tb-axe">{e(lib)}</text>')
+    out.append("</svg></div>")
+    return "".join(out)
+
+
+def svg_anneau(items, centre_v, centre_l, fmt, taille=220):
+    """Anneau de répartition + légende chiffrée. items = [(libellé, valeur)]."""
+    items = [(l, v) for l, v in items if v > 0]
+    total = sum(v for _, v in items) or 1
+    r, ep, c = 78, 26, taille / 2
+    out = [f'<div class="tb-anneau"><svg viewBox="0 0 {taille} {taille}" class="tb-anneau__svg" role="img">']
+    a0 = -math.pi / 2
+    for i, (lib, v) in enumerate(items):
+        a1 = a0 + v / total * 2 * math.pi
+        grand = 1 if a1 - a0 > math.pi else 0
+        x0, y0 = c + r * math.cos(a0), c + r * math.sin(a0)
+        x1, y1 = c + r * math.cos(a1 - .012), c + r * math.sin(a1 - .012)
+        coul = PALETTE[i % len(PALETTE)]
+        if len(items) == 1:
+            out.append(f'<circle cx="{c}" cy="{c}" r="{r}" fill="none" stroke="{coul}" stroke-width="{ep}"/>')
+        else:
+            out.append(f'<path d="M{x0:.2f},{y0:.2f}A{r},{r} 0 {grand} 1 {x1:.2f},{y1:.2f}" fill="none" stroke="{coul}" stroke-width="{ep}">'
+                       f'<title>{e(lib)} : {fmt(v)} ({fr(v / total * 100)} %)</title></path>')
+        a0 = a1
+    taille_v = 26 if len(str(centre_v)) <= 5 else 19
+    out.append(f'<text x="{c}" y="{c+2}" text-anchor="middle" class="tb-anneau__v" style="font-size:{taille_v}px">{centre_v}</text>'
+               f'<text x="{c}" y="{c+22}" text-anchor="middle" class="tb-anneau__l">{e(centre_l)}</text></svg><ul class="tb-anneau__leg">')
+    for i, (lib, v) in enumerate(items):
+        out.append(f'<li><i style="background:{PALETTE[i % len(PALETTE)]}"></i><span>{e(lib)}</span>'
+                   f'<b>{fr(v / total * 100)} %</b><small>{fmt(v)}</small></li>')
+    out.append("</ul></div>")
+    return "".join(out)
+
+
+def sparkline(vals, couleur="#14294D", largeur=120, hauteur=34, ref=None):
+    """Mini-courbe (ref = série de comparaison en pointillé clair)."""
+    pts_v = [v for v in vals if v is not None]
+    if len(pts_v) < 2:
+        return ""
+    m = max(pts_v + [x for x in (ref or []) if x is not None]) or 1
+    X = lambda i, n: 2 + i / (n - 1) * (largeur - 4)
+    Y = lambda v: hauteur - 3 - v / m * (hauteur - 8)
+    gid = _id("gs")
+    out = [f'<svg class="tb-spark" viewBox="0 0 {largeur} {hauteur}" aria-hidden="true"><defs>{_degrade(gid, couleur, couleur, .25, 0)}</defs>']
+    if ref:
+        rp = [(X(i, len(ref)), Y(v)) for i, v in enumerate(ref) if v is not None]
+        out.append(f'<path d="{_lisse(rp)}" fill="none" stroke="#AED0EC" stroke-width="1.5" stroke-dasharray="3 3"/>')
+    p = [(X(i, len(vals)), Y(v)) for i, v in enumerate(vals) if v is not None]
+    ch = _lisse(p)
+    out.append(f'<path d="{ch}L{p[-1][0]:.1f},{hauteur}L{p[0][0]:.1f},{hauteur}Z" fill="url(#{gid})"/>'
+               f'<path d="{ch}" fill="none" stroke="{couleur}" stroke-width="2" stroke-linecap="round"/>'
+               f'<circle cx="{p[-1][0]:.1f}" cy="{p[-1][1]:.1f}" r="2.8" fill="{couleur}"/></svg>')
+    return "".join(out)
 
 
 def barres_h(items, unite_fmt, couleur="#14294D", max_val=None, secondaire=None):
@@ -540,10 +699,10 @@ def barres_h(items, unite_fmt, couleur="#14294D", max_val=None, secondaire=None)
         return '<p class="tb-vide">Aucune donnée.</p>'
     m = max_val or max(v for _, v, _ in items) or 1
     out = ['<div class="tb-bh">']
-    for lib, v, det in items:
-        out.append(f'<div class="tb-bh__l"><span class="tb-bh__n">{e(lib)}</span>'
-                   f'<span class="tb-bh__b"><i style="width:{max(0.5, v / m * 100):.1f}%;background:{couleur}"></i></span>'
-                   f'<span class="tb-bh__v">{unite_fmt(v)}</span>'
+    for i, (lib, v, det) in enumerate(items):
+        out.append(f'<div class="tb-bh__l"><div class="tb-bh__t"><span class="tb-bh__n">{e(lib)}</span>'
+                   f'<span class="tb-bh__v">{unite_fmt(v)}</span></div>'
+                   f'<span class="tb-bh__b"><i style="width:{max(1.2, v / m * 100):.1f}%;--c:{couleur}"></i></span>'
                    + (f'<span class="tb-bh__d">{det}</span>' if det else "") + "</div>")
     out.append("</div>")
     return "".join(out)
@@ -553,20 +712,25 @@ def legende(items):
     return '<div class="tb-leg">' + "".join(f'<span><i style="background:{c}"></i>{e(n)}</span>' for n, c in items) + "</div>"
 
 
+def _melange(a, b, t):
+    a, b = [int(a[i:i + 2], 16) for i in (1, 3, 5)], [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
+
+
 def chaleur(grille):
     m = max(max(l) for l in grille) or 1
-    out = ['<div class="tb-heat-wrap"><table class="tb-heat"><thead><tr><th></th>']
     heures = range(7, 21)
-    out += [f"<th>{hr}h</th>" for hr in heures]
+    out = ['<div class="tb-heat-wrap"><table class="tb-heat"><thead><tr><th></th>']
+    out += [f"<th>{hr} h</th>" for hr in heures]
     out.append("</tr></thead><tbody>")
     for j, l in enumerate(grille):
         out.append(f"<tr><th>{JOURS[j]}</th>")
         for hr in heures:
-            v = l[hr]
-            a = v / m
-            out.append(f'<td style="background:rgba(20,41,77,{0.06 + a*0.94:.2f});color:{"#fff" if a > .5 else "#16263F"}" title="{JOURS[j]} {hr} h : {v} vols">{v or ""}</td>')
+            v, a = l[hr], l[hr] / m
+            coul = "#F4F7FB" if not v else (_melange("#DCE8F5", "#5B9BD5", a / .5) if a < .5 else _melange("#5B9BD5", "#14294D", (a - .5) / .5))
+            out.append(f'<td style="background:{coul};color:{"#fff" if a > .45 else "#1B3A5E"}" title="{JOURS[j]} {hr} h : {v} vols">{v or ""}</td>')
         out.append("</tr>")
-    out.append("</tbody></table></div>")
+    out.append('</tbody></table><div class="tb-heat-leg"><span>moins</span><i></i><span>plus de décollages</span></div></div>')
     return "".join(out)
 
 
@@ -575,9 +739,12 @@ def chaleur(grille):
 # ---------------------------------------------------------------------------
 
 
-def kpi(lib, val, det="", etat=""):
+def kpi(lib, val, det="", etat="", spark="", delta=None):
+    chip = ""
+    if delta is not None:
+        chip = f'<span class="tb-chip tb-chip--{"ok" if delta >= 0 else "ko"}">{"▲" if delta >= 0 else "▼"} {fr(abs(delta) * 100)} %</span>'
     return (f'<div class="tb-kpi {("tb-kpi--" + etat) if etat else ""}"><span class="tb-kpi__l">{e(lib)}</span>'
-            f'<span class="tb-kpi__v">{val}</span><span class="tb-kpi__d">{det}</span></div>')
+            f'<span class="tb-kpi__v">{val}{chip}</span><span class="tb-kpi__d">{det}</span>{spark}</div>')
 
 
 def retenir(points):
@@ -615,10 +782,12 @@ def rendre(A, genere_le):
     # ---------------- Synthèse ----------------
     evol = H["evol"]
     alertes_ko = [a for a in A["alertes_validites"] if a["jours"] < 0]
-    s = [kpi(f"Heures de vol {an}", h(H["n"]), f'{pct(evol)} vs même date {an-1} ({h(H["n1_adate"])})', "ok" if evol >= 0 else "ko"),
-         kpi("Projection fin d’année", hh(H["projection"]), f'{an-1} : {hh(H["n1"])} · {an-2} : {hh(H["n2"])}'),
-         kpi("Vols", fr(H["vols_n"]), f'{fr(H["vols_n1_adate"])} à la même date en {an-1}'),
-         kpi("Pilotes actifs", fr(A["pilotes_actifs"]), f'{fr(A["pilotes_actifs_n1"])} à la même date en {an-1}'),
+    mois_h = [A["mois"][an][m] / 60 if m < auj.month else None for m in range(12)]
+    mois_h1 = [x / 60 for x in A["mois"][an - 1]]
+    s = [kpi(f"Heures de vol {an}", h(H["n"]), f'{an-1} à la même date : {h(H["n1_adate"])}', "", sparkline(mois_h, ref=mois_h1), evol if H["n1_adate"] else None),
+         kpi("Projection fin d’année", hh(H["projection"]), f'{an-1} : {hh(H["n1"])} · {an-2} : {hh(H["n2"])}', "", "", (H["projection"] / H["n1"] - 1) if H["n1"] else None),
+         kpi("Vols", fr(H["vols_n"]), f'{fr(H["vols_n1_adate"])} à la même date en {an-1}', "", "", (H["vols_n"] / H["vols_n1_adate"] - 1) if H["vols_n1_adate"] else None),
+         kpi("Pilotes actifs", fr(A["pilotes_actifs"]), f'{fr(A["pilotes_actifs_n1"])} à la même date en {an-1}', "", "", (A["pilotes_actifs"] / A["pilotes_actifs_n1"] - 1) if A["pilotes_actifs_n1"] else None),
          kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] > 0 else ""),
          kpi("Validités à surveiller", fr(len(A["alertes_validites"])), f'dont {len(alertes_ko)} expirées (pilotes actifs)', "ko" if alertes_ko else "")]
     tend = A["tendance_h_mois"]
@@ -634,9 +803,9 @@ def rendre(A, genere_le):
     sections.append(("synthese", "Synthèse",
         f'<div class="tb-kpis">{"".join(s)}</div>' + retenir(points) +
         '<h3 class="tb-h3">Heures cumulées depuis le 1<sup>er</sup> janvier</h3>' +
-        svg_courbes([(str(an - 2), COULEURS["n2"], A["cumul"][an - 2], 2, 366),
-                     (str(an - 1), COULEURS["n1"], A["cumul"][an - 1], 2.5, 366),
-                     (str(an), COULEURS["n"], A["cumul"][an], 3.5, j_an)], j_an)))
+        svg_cumul([(str(an - 2), "#9AA7B8", A["cumul"][an - 2], 366, "pointille"),
+                   (str(an - 1), COULEURS["n1"], A["cumul"][an - 1], 366, "ligne"),
+                   (str(an), COULEURS["n"], A["cumul"][an], j_an, "plein")], j_an, H["projection"])))
 
     # ---------------- Activité ----------------
     mois_n = [A["mois"][an][m] / 60 if m < auj.month else None for m in range(12)]
@@ -653,12 +822,12 @@ def rendre(A, genere_le):
             f'<b>{pct(we, False)}</b> des vols ont lieu le week-end ; le mois le plus chargé en {an-1} était {MOIS_LONGS[meilleur_mois]}.',
         ]) +
         '<h3 class="tb-h3">Heures de vol par mois</h3>' +
-        svg_barres_groupees([(str(an - 1), COULEURS["n1"], [x / 60 for x in A["mois"][an - 1]]), (str(an), COULEURS["n"], mois_n)], MOIS) +
+        svg_mois(mois_n, [x / 60 for x in A["mois"][an - 1]], MOIS, an, en_cours=auj.month - 1) +
         '<div class="tb-2col"><div><h3 class="tb-h3">Nature des vols ' + str(an) + '</h3>' +
-        barres_h([(c, v, f'{pct(v / H["n"], False)} · {an-1} à date : {h(A["categories_n1"].get(c, 0))}' if H["n"] else "") for c, v in cat], lambda v: h(v)) +
+        svg_anneau(cat, hh(H["n"]).replace(" h", ""), "heures de vol", lambda v: h(v)) +
         '</div><div><h3 class="tb-h3">Heures par année depuis ' + (str(min(hist)) if hist else "") + '</h3>' +
-        barres_h([(str(a), v, "année en cours" if a == an else "") for a, v in sorted(hist.items(), reverse=True)], lambda v: hh(v), COULEURS["n1"]) +
-        '</div></div>' +
+        svg_colonnes([(str(a), v / 60) for a, v in sorted(hist.items())], lambda v: fr(v), COULEURS["n1"], str(an)) +
+        '<p class="tb-note">Année en cours en bleu nuit (au ' + auj.strftime("%d/%m") + ').</p></div></div>' +
         '<h3 class="tb-h3">Quand vole-t-on ? <span class="tb-h3__s">nombre de décollages par jour et heure, ' + f'{an-1} et {an}</span></h3>' + chaleur(A["chaleur"]))
     sections.append(("activite", "Activité", contenu))
 
@@ -668,7 +837,8 @@ def rendre(A, genere_le):
         ev = (f["min"] / f["min_n1"] - 1) if f["min_n1"] else None
         lignes.append([f'<b>{e(f["avion"])}</b>', h(f["min"]), h(f["min_n1"]),
                        (f'<span class="tb-pill tb-pill--{"ok" if ev >= 0 else "ko"}">{pct(ev)}</span>' if ev is not None else "—"),
-                       fr(f["vols"]), h(f["duree"]), pct(f["taux_jours"], False)])
+                       fr(f["vols"]), h(f["duree"]), pct(f["taux_jours"], False),
+                       sparkline([x if m < auj.month else None for m, x in enumerate(f["mois"])], largeur=110, hauteur=28)])
     rph = "".join(f'<li><b>{e(a)}</b> : {euros(r)} encaissés, soit <b>{euros(x)}</b> par heure de vol</li>' for a, r, x in A["recette_heure"])
     plus = max(A["flotte"], key=lambda f: f["min"]) if A["flotte"] else None
     moins = min((f for f in A["flotte"] if f["min"]), key=lambda f: f["min"], default=None)
@@ -677,12 +847,14 @@ def rendre(A, genere_le):
             f'<b>{e(plus["avion"])}</b> est l’avion le plus utilisé ({h(plus["min"])}, {pct(plus["min"] / H["n"], False)} des heures).' if plus and H["n"] else "",
             f'<b>{e(moins["avion"])}</b> vole le moins : {h(moins["min"])}, {pct(moins["taux_jours"], False)} des jours de l’année.' if moins else "",
         ]) +
-        table(["Avion", f"Heures {an}", f"{an-1} à date", "Évolution", "Vols", "Durée moy.", "Jours de vol"],
-              lignes, ["", "num", "num", "", "num", "num", "num"]) +
-        '<div class="tb-2col"><div><h3 class="tb-h3">Occupation du planning, 14 prochains jours</h3>' +
+        table(["Avion", f"Heures {an}", f"{an-1} à date", "Évolution", "Vols", "Durée moy.", "Jours de vol", "Heures par mois"],
+              lignes, ["", "num", "num", "", "num", "num", "num", ""]) +
+        '<div class="tb-2col"><div><h3 class="tb-h3">Répartition des heures ' + str(an) + '</h3>' +
+        svg_anneau([(f["avion"], f["min"]) for f in A["flotte"]], hh(H["n"]).replace(" h", ""), "heures de vol", lambda v: h(v)) +
+        '</div><div><h3 class="tb-h3">Occupation du planning, 14 prochains jours</h3>' +
         barres_h([(a, o, "") for a, o in sorted(A["occupation"].items(), key=lambda x: -x[1])], lambda v: pct(v, False), COULEURS["or"], 1) +
-        '<p class="tb-note">Heures réservées rapportées à 10 h de vol possibles par jour.</p></div>' +
-        '<div><h3 class="tb-h3">Recette par heure de vol</h3>' + (f'<ul class="tb-liste">{rph}</ul>' if rph else '<p class="tb-vide">Pas de compte « heures de vol » par avion.</p>') +
+        '<p class="tb-note">Heures réservées rapportées à 10 h de vol possibles par jour.</p>' +
+        '<h3 class="tb-h3">Recette par heure de vol</h3>' + (f'<ul class="tb-liste">{rph}</ul>' if rph else '<p class="tb-vide">Pas de compte « heures de vol » par avion.</p>') +
         ('<h3 class="tb-h3">Heures cellule</h3><ul class="tb-liste">' + "".join(f"<li><b>{e(n)}</b> : {hh(minutes(v))}</li>" for n, v in A["cellule"] if v) + "</ul>" if A["cellule"] else "") +
         "</div></div>")
     sections.append(("flotte", "Flotte", contenu))
@@ -701,7 +873,8 @@ def rendre(A, genere_le):
             f'{len(A["inactifs"])} pilote(s) sans vol depuis plus de 90 jours : à recontacter avant la prochaine cotisation.' if A["inactifs"] else "",
         ]) +
         '<div class="tb-2col"><div><h3 class="tb-h3">Pilotes par volume d’heures ' + str(an) + '</h3>' +
-        barres_h([(lib, n, "") for lib, n in A["tranches"]], lambda v: f"{fr(v)} pilotes", COULEURS["n1"]) +
+        svg_colonnes([(lib, n) for lib, n in A["tranches"]], lambda v: fr(v), COULEURS["n1"]) +
+        '<p class="tb-note">Nombre de pilotes selon leurs heures de vol depuis le 1er janvier.</p>' +
         '</div><div><h3 class="tb-h3">Heures d’instruction par instructeur</h3>' +
         barres_h([(n, v, "") for n, v in A["instructeurs"][:8]], lambda v: h(v), COULEURS["or"]) + "</div></div>" +
         '<h3 class="tb-h3">Suivi des élèves</h3>' + (table(["Élève", "Double commande", "Solo", "Dernier vol"], el, ["", "num", "num", ""]) if el else '<p class="tb-vide">Aucun élève identifié.</p>') +
@@ -727,7 +900,10 @@ def rendre(A, genere_le):
 
     # ---------------- Finances ----------------
     rec_tot = sum(sum(v) for _, v in A["recettes"])
-    deb = [[e(c["nom"]), f'<span class="tb-neg">{euros(c["solde"], 2)}</span>'] for c in A["debiteurs"][:30]]
+    deb = [[e(c["nom"]), f'<span class="tb-neg">{euros(c["solde"], 2)}</span>'] for c in A["debiteurs"][:15]]
+    if len(A["debiteurs"]) > 15:
+        reste = A["debiteurs"][15:]
+        deb.append([f'<i>et {len(reste)} autres comptes</i>', f'<span class="tb-neg">{euros(sum(c["solde"] for c in reste), 2)}</span>'])
     mois_rec = [sum(v[m] for _, v in A["recettes"]) for m in range(12)]
     contenu = (
         '<div class="tb-kpis">' +
@@ -740,9 +916,10 @@ def rendre(A, genere_le):
             f'Premier moyen de paiement : <b>{e(A["encaissements"][0][0])}</b> ({pct(A["encaissements"][0][1] / (sum(x[1] for x in A["encaissements"]) or 1), False)} des encaissements).' if A["encaissements"] else "",
         ]) +
         '<h3 class="tb-h3">Produits par mois</h3>' +
-        svg_barres_groupees([(str(an), COULEURS["n"], [x if m < auj.month else None for m, x in enumerate(mois_rec)])], MOIS, "€") +
+        svg_mois([x if m < auj.month else None for m, x in enumerate(mois_rec)], None, MOIS, an, "€", en_cours=auj.month - 1) +
         '<div class="tb-2col"><div><h3 class="tb-h3">Produits par catégorie</h3>' +
-        barres_h([(n, sum(v), "") for n, v in A["recettes"][:12]], lambda v: euros(v)) +
+        svg_anneau([(n, sum(v)) for n, v in A["recettes"][:6]] + ([("Autres", sum(sum(v) for _, v in A["recettes"][6:]))] if len(A["recettes"]) > 6 else []),
+                   _court(rec_tot) + " €", "produits", lambda v: euros(v)) +
         '</div><div><h3 class="tb-h3">Encaissements par moyen de paiement</h3>' +
         barres_h([(n, t, "") for n, t, _ in A["encaissements"]], lambda v: euros(v), COULEURS["n1"]) + "</div></div>" +
         '<h3 class="tb-h3">Comptes pilotes négatifs</h3>' + (table(["Pilote", "Solde"], deb, ["", "num"]) if deb else '<p class="tb-vide">Aucun.</p>') +
@@ -769,7 +946,7 @@ def rendre(A, genere_le):
         kpi("Atterrissages à Saumur", fr(A["atterrissages_base"]), f"depuis le 1er janvier {an}") +
         kpi("Terrains visités", fr(A["nb_terrains"]), f"en {an}") + "</div>" +
         '<div class="tb-2col"><div><h3 class="tb-h3">Âge des membres</h3>' +
-        barres_h([(lib, sum(1 for a in ages if lo <= a < hi), "") for lib, lo, hi in tr_ages], lambda v: f"{fr(v)}", COULEURS["n1"]) +
+        svg_colonnes([(lib, sum(1 for a in ages if lo <= a < hi)) for lib, lo, hi in tr_ages], lambda v: fr(v), COULEURS["n1"]) +
         '<h3 class="tb-h3">Départements de résidence</h3>' +
         barres_h([(dpt, n, "") for dpt, n in A["departements"]], lambda v: f"{fr(v)}", COULEURS["n2"]) +
         '</div><div><h3 class="tb-h3">Destinations les plus fréquentes ' + str(an) + '</h3>' +
@@ -786,7 +963,7 @@ def rendre(A, genere_le):
 
 
 STYLE = """<style>
-.tb{--tb-ok:#1D7A55;--tb-ok-f:#E7F3EC;--tb-ko:#A1322B;--tb-ko-f:#FCEDEC;--tb-warn:#8A5A00;--tb-warn-f:#FBF0D9}
+.tb{--tb-ok:#1D7A55;--tb-ok-f:#E3F3EA;--tb-ko:#B0342B;--tb-ko-f:#FCEAE8;--tb-warn:#8A5A00;--tb-warn-f:#FBF0D9;--tb-ombre:0 1px 2px rgba(20,41,77,.06),0 8px 24px -12px rgba(20,41,77,.18)}
 .tb-maj{font-size:.82rem;color:var(--gris-500);margin-bottom:1rem}
 .tb-onglets{display:flex;gap:.35rem;flex-wrap:wrap;border-bottom:1px solid var(--gris-200);margin-bottom:1.75rem}
 .tb-onglet{appearance:none;border:0;background:none;font:inherit;font-size:.95rem;color:var(--gris-700);padding:.7rem .9rem;cursor:pointer;border-bottom:3px solid transparent;margin-bottom:-1px}
@@ -794,41 +971,68 @@ STYLE = """<style>
 .tb-onglet[aria-selected=true]{color:var(--bleu-encre);border-bottom-color:var(--or);font-weight:600}
 .tb-h2{font-size:clamp(1.4rem,2.4vw,1.9rem);margin:0 0 1.25rem}
 .tb-h2::after{content:"";display:block;width:40px;height:3px;background:var(--or);margin-top:.8rem}
-.tb-h3{font-size:1.05rem;font-weight:600;margin:2rem 0 .8rem;color:var(--bleu-encre)}
+.tb-h3{font-size:1.05rem;font-weight:600;margin:2.25rem 0 .9rem;color:var(--bleu-encre)}
 .tb-h3__s{font-weight:400;font-size:.85rem;color:var(--gris-500)}
-.tb-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:1px;background:var(--gris-200);border:1px solid var(--gris-200);border-radius:var(--rayon);overflow:hidden;margin-bottom:1.5rem}
-.tb-kpi{background:#fff;padding:1rem 1.1rem;display:flex;flex-direction:column;gap:.2rem;min-width:0}
+.tb-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.9rem;margin-bottom:1.5rem}
+.tb-kpi{position:relative;background:#fff;border:1px solid var(--gris-200);border-radius:10px;box-shadow:var(--tb-ombre);padding:1.05rem 1.15rem 1rem;display:flex;flex-direction:column;gap:.25rem;min-width:0;overflow:hidden}
+.tb-kpi::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,var(--bleu-nuit),var(--ciel))}
+.tb-kpi--ok::before{background:linear-gradient(90deg,#1D7A55,#5FC59A)}.tb-kpi--ko::before{background:linear-gradient(90deg,#B0342B,#E8877E)}
 .tb-kpi__l{font-size:.7rem;letter-spacing:.11em;text-transform:uppercase;font-weight:600;color:var(--gris-500)}
-.tb-kpi__v{font-size:1.65rem;line-height:1.15;color:var(--bleu-encre);font-variant-numeric:tabular-nums}
+.tb-kpi__v{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;font-size:1.75rem;line-height:1.15;color:var(--bleu-encre);font-variant-numeric:tabular-nums}
+.tb-kpi--ko .tb-kpi__v{color:var(--tb-ko)}
 .tb-kpi__d{font-size:.8rem;color:var(--gris-700)}
-.tb-kpi--ok .tb-kpi__v{color:var(--tb-ok)}.tb-kpi--ko .tb-kpi__v{color:var(--tb-ko)}
-.tb-retenir{background:var(--gris-100);border-left:3px solid var(--or);border-radius:var(--rayon);padding:1rem 1.2rem;margin:0 0 1.5rem}
-.tb-retenir__t{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--or-fonce);margin:0 0 .5rem}
-.tb-retenir ul{margin:0;padding-left:1.1rem;display:grid;gap:.35rem}.tb-retenir li{font-size:.95rem}
-.tb-graph{overflow-x:auto}.tb-svg{width:100%;min-width:560px;height:auto;display:block;font-family:inherit}
-.tb-grille{stroke:#DCE3EC;stroke-width:1}.tb-axe{font-size:11px;fill:#78859A}
-.tb-leg{display:flex;flex-wrap:wrap;gap:1rem;font-size:.8rem;color:var(--gris-700);margin:.4rem 0 0}
-.tb-leg i{display:inline-block;width:11px;height:11px;border-radius:2px;margin-right:.35rem;vertical-align:-1px}
+.tb-chip{font-size:.74rem;font-weight:700;padding:.15rem .5rem;border-radius:999px;line-height:1.3;letter-spacing:.01em}
+.tb-chip--ok{background:var(--tb-ok-f);color:var(--tb-ok)}.tb-chip--ko{background:var(--tb-ko-f);color:var(--tb-ko)}
+.tb-spark{display:block;width:100%;height:34px;margin-top:.45rem}
+.tb-table .tb-spark{width:110px;height:28px;margin:0}
+.tb-retenir{background:linear-gradient(135deg,#F7F2E4,#EFF4F9);border:1px solid #E9DFC3;border-radius:10px;padding:1.05rem 1.25rem;margin:0 0 1.5rem}
+.tb-retenir__t{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;font-weight:700;color:var(--or-fonce);margin:0 0 .55rem}
+.tb-retenir ul{margin:0;padding-left:1.1rem;display:grid;gap:.4rem}.tb-retenir li{font-size:.95rem}
+.tb-retenir li::marker{color:var(--or)}
+.tb-graph{overflow-x:auto;background:#fff;border:1px solid var(--gris-200);border-radius:10px;box-shadow:var(--tb-ombre);padding:.9rem .9rem .4rem}
+.tb-svg{width:100%;min-width:560px;height:auto;display:block;font-family:inherit}
+.tb-grille{stroke:#E6ECF3;stroke-width:1}.tb-axe{font-size:11px;fill:#8291A6}
+.tb-val{font-size:10.5px;font-weight:700;fill:#1B3A5E}
+.tb-ev{font-size:10px;font-weight:700}.tb-ev--ok{fill:#1D7A55}.tb-ev--ko{fill:#B0342B}
+.tb-fin{font-size:12px;font-weight:700}.tb-fin-v{font-size:11px;fill:#4C596B}
+.tb-badge{font-size:10px;font-weight:700;fill:#fff}
+.tb-leg{display:flex;flex-wrap:wrap;gap:1rem;font-size:.8rem;color:var(--gris-700);margin:.6rem 0 0}
+.tb-leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:.4rem;vertical-align:-1px}
 .tb-2col{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:2rem}
-.tb-bh{display:grid;gap:.45rem}
-.tb-bh__l{display:grid;grid-template-columns:minmax(0,14rem) minmax(0,1fr) auto;gap:.2rem .7rem;align-items:center;font-size:.88rem}
+.tb-anneau{display:flex;align-items:center;gap:1.25rem;flex-wrap:wrap;background:#fff;border:1px solid var(--gris-200);border-radius:10px;box-shadow:var(--tb-ombre);padding:1rem}
+.tb-anneau__svg{width:190px;height:190px;flex:0 0 auto}
+.tb-anneau__v{font-size:26px;font-weight:600;fill:#1B3A5E}.tb-anneau__l{font-size:11px;fill:#78859A}
+.tb-anneau__leg{list-style:none;margin:0;padding:0;display:grid;gap:.45rem;flex:1;min-width:200px}
+.tb-anneau__leg li{display:grid;grid-template-columns:12px minmax(0,1fr) auto;gap:.2rem .6rem;align-items:center;font-size:.86rem}
+.tb-anneau__leg i{width:12px;height:12px;border-radius:3px}
+.tb-anneau__leg span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tb-anneau__leg b{font-variant-numeric:tabular-nums;color:var(--bleu-encre)}
+.tb-anneau__leg small{grid-column:2/4;color:var(--gris-500);font-size:.75rem;margin-top:-.2rem}
+.tb-bh{display:grid;gap:.7rem}
+.tb-bh__t{display:flex;justify-content:space-between;gap:.75rem;font-size:.88rem;margin-bottom:.25rem}
 .tb-bh__n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--encre)}
-.tb-bh__b{height:12px;background:var(--gris-100);border-radius:2px;overflow:hidden}.tb-bh__b i{display:block;height:100%;border-radius:2px}
-.tb-bh__v{font-variant-numeric:tabular-nums;color:var(--bleu-encre);font-weight:600;white-space:nowrap}
-.tb-bh__d{grid-column:2/4;font-size:.76rem;color:var(--gris-500);margin-top:-.15rem}
-.tb-table-wrap{overflow-x:auto;border:1px solid var(--gris-200);border-radius:var(--rayon)}
+.tb-bh__v{font-variant-numeric:tabular-nums;color:var(--bleu-encre);font-weight:700;white-space:nowrap}
+.tb-bh__b{display:block;height:10px;background:#EEF2F7;border-radius:999px;overflow:hidden}
+.tb-bh__b i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,color-mix(in srgb,var(--c) 70%,#fff),var(--c))}
+.tb-bh__d{display:block;font-size:.76rem;color:var(--gris-500);margin-top:.2rem}
+.tb-table-wrap{overflow-x:auto;border:1px solid var(--gris-200);border-radius:10px;box-shadow:var(--tb-ombre);background:#fff}
 .tb-table{border-collapse:collapse;width:100%;font-size:.88rem}
-.tb-table th{text-align:left;font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gris-500);font-weight:600;padding:.65rem .8rem;background:var(--gris-100);white-space:nowrap}
-.tb-table td{padding:.6rem .8rem;border-top:1px solid var(--gris-200);white-space:nowrap}
+.tb-table th{text-align:left;font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--gris-500);font-weight:600;padding:.7rem .85rem;background:#F6F8FB;white-space:nowrap}
+.tb-table td{padding:.6rem .85rem;border-top:1px solid #EDF1F6;white-space:nowrap;vertical-align:middle}
+.tb-table tbody tr:hover td{background:#FAFBFD}
 .tb-table .num{text-align:right;font-variant-numeric:tabular-nums}
-.tb-pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.1rem .55rem;border-radius:999px}
+.tb-pill{display:inline-block;font-size:.75rem;font-weight:600;padding:.12rem .55rem;border-radius:999px}
 .tb-pill--ok{background:var(--tb-ok-f);color:var(--tb-ok)}.tb-pill--ko{background:var(--tb-ko-f);color:var(--tb-ko)}.tb-pill--warn{background:var(--tb-warn-f);color:var(--tb-warn)}
 .tb-neg{color:var(--tb-ko);font-weight:600}
-.tb-heat-wrap{overflow-x:auto}.tb-heat{border-collapse:separate;border-spacing:2px;font-size:.72rem;width:auto;min-width:0}
-.tb-heat th{font-weight:500;color:var(--gris-500);padding:2px 6px;background:none;text-transform:none;letter-spacing:0;font-size:.72rem;width:auto;text-align:right}.tb-heat td{width:2.2rem;height:1.6rem;text-align:center;border-radius:2px;font-variant-numeric:tabular-nums}
+.tb-heat-wrap{overflow-x:auto;background:#fff;border:1px solid var(--gris-200);border-radius:10px;box-shadow:var(--tb-ombre);padding:.8rem}
+.tb-heat{border-collapse:separate;border-spacing:3px;font-size:.72rem;width:auto;min-width:0}
+.tb-heat th{font-weight:500;color:var(--gris-500);padding:2px 6px;background:none;text-transform:none;letter-spacing:0;font-size:.72rem;width:auto;text-align:right}
+.tb-heat td{width:2.35rem;height:1.8rem;text-align:center;border-radius:6px;font-variant-numeric:tabular-nums;font-weight:600}
+.tb-heat-leg{display:flex;align-items:center;gap:.5rem;font-size:.75rem;color:var(--gris-500);margin:.6rem 0 0 .3rem}
+.tb-heat-leg i{display:inline-block;width:120px;height:8px;border-radius:999px;background:linear-gradient(90deg,#DCE8F5,#5B9BD5,#14294D)}
 .tb-liste{margin:0;padding-left:1.1rem;display:grid;gap:.35rem;font-size:.92rem}
 .tb-note,.tb-vide{font-size:.82rem;color:var(--gris-500);margin:.5rem 0 0}
-@media (max-width:760px){.tb-2col{grid-template-columns:minmax(0,1fr)}.tb-bh__l{grid-template-columns:minmax(0,7rem) minmax(0,1fr) auto}}
+@media (max-width:760px){.tb-2col{grid-template-columns:minmax(0,1fr)}.tb-kpi__v{font-size:1.5rem}.tb-anneau__svg{width:160px;height:160px}}
 </style>"""
 
 SCRIPT = """<script>
