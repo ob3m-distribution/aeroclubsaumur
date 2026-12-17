@@ -2,14 +2,13 @@
 declare(strict_types=1);
 require_once __DIR__ . '/inc/auth.php';
 require_once __DIR__ . '/inc/mail.php';
+require_once __DIR__ . '/inc/support.php';
 session_demarrer();
 
 $page = 'aide-connexion';
 $titre = 'Un problème de connexion ?';
 $description = 'Écrivez au webmaster du Saumur Air Club : mot de passe, accès à l’espace adhérents.';
 
-/** Destinataire des demandes d'aide (le webmaster). */
-const AIDE_EMAIL = 'ob3m.distribution@gmail.com';
 
 $erreurs = [];
 $envoye = false;
@@ -60,26 +59,18 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['aide_derniere'] = time();
             $numero = $tid;
 
-            // Alerte au webmaster.
-            $lien = 'https://' . ($_SERVER['HTTP_HOST'] ?? 'aeroclub-saumur.fr') . '/admin/support.php?ticket=' . $tid;
-            $corps = "Nouveau ticket n° {$tid} (page publique « Un problème de connexion ? »)\n\n"
-                . "De        : {$d['nom']} <{$d['email']}>\nTéléphone : " . ($d['tel'] ?: '—') . "\n"
-                . "Sujet     : {$sujet}\nDate      : " . date('d/m/Y à H:i') . "\n" . str_repeat('—', 40) . "\n\n"
-                . mb_substr($d['message'], 0, 4000) . "\n\n" . str_repeat('—', 40)
-                . "\n→ Répondez directement à cet e-mail pour écrire à la personne, ou traitez le ticket ici :\n{$lien}";
-            $html = '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;"><strong>' . e($d['nom']) . '</strong> &lt;' . e($d['email']) . '&gt; n’arrive pas à se connecter à l’espace adhérents (ticket n° ' . $tid . ', « ' . e($sujet) . ' ») :</p>'
-                . '<div style="border-left:3px solid #B08D2C;background:#f8f9f9;padding:12px 16px;margin:0 0 20px;font-size:14px;line-height:1.6;white-space:pre-wrap;">' . e(mb_substr($d['message'], 0, 4000)) . '</div>'
-                . '<p style="margin:0 0 22px;">' . email_bouton($lien, 'Ouvrir le ticket') . '</p>'
-                . '<p style="margin:0;font-size:13px;line-height:1.6;color:#78859A;">Téléphone : ' . e($d['tel'] ?: 'non renseigné') . '. Vous pouvez aussi répondre directement à cet e-mail.</p>';
-            @envoyer_email_html_pj(AIDE_EMAIL, '[Support Saumur #' . $tid . '] Problème de connexion — ' . $d['nom'],
-                email_gabarit('Nouveau ticket : problème de connexion', $html), $corps, [], $d['email']);
+            // Alerte au webmaster (répondre à cet e-mail répond à la personne, via le ticket).
+            $ticket = ['id' => $tid, 'sujet' => $sujet, 'membre_nom' => $d['nom'], 'membre_email' => $d['email']];
+            @support_alerter_webmaster($ticket, 'Nouveau ticket',
+                '<strong>' . e($d['nom']) . '</strong> &lt;' . e($d['email']) . '&gt; n’arrive pas à se connecter à l’espace adhérents (ticket n° ' . $tid . ', tél. ' . e($d['tel'] ?: 'non renseigné') . ') :',
+                mb_substr($d['message'], 0, 4000), $d['email']);
 
             // Accusé de réception à la personne.
             $ar = "Bonjour {$d['nom']},\n\nNous avons bien reçu votre demande (ticket n° {$tid}). Le webmaster du club vous répond par e-mail dès que possible.\n\nLe Saumur Air Club";
             $arHtml = '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Bonjour <strong>' . e($d['nom']) . '</strong>,<br><br>nous avons bien reçu votre demande <strong>(ticket n° ' . $tid . ')</strong>. Le webmaster du club vous répond par e-mail dès que possible.</p>'
                 . '<p style="margin:0;font-size:13px;line-height:1.6;color:#78859A;">Pensez à vérifier vos courriers indésirables.</p>';
             @envoyer_email_html_pj($d['email'], 'Votre demande a bien été reçue (ticket n° ' . $tid . ') — Saumur Air Club',
-                email_gabarit('Demande bien reçue', $arHtml), $ar, [], AIDE_EMAIL);
+                email_gabarit('Demande bien reçue', $arHtml . support_pied_html($tid)), $ar . support_pied_texte($tid), [], support_reply_to(SUPPORT_EMAIL));
             $envoye = true;
         }
     }

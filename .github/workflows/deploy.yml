@@ -92,6 +92,10 @@ jobs:
           PROD_HELLOASSO_SANDBOX: ${{ secrets.PROD_HELLOASSO_SANDBOX }}
           PROD_INSTALLER_SECRET: ${{ secrets.PROD_INSTALLER_SECRET }}
           PROD_OPS_SECRET: ${{ secrets.PROD_OPS_SECRET }}
+          PROD_SUPPORT_REPONSE_EMAIL: ${{ secrets.PROD_SUPPORT_REPONSE_EMAIL }}
+          PROD_SUPPORT_IMAP_HOTE: ${{ secrets.PROD_SUPPORT_IMAP_HOTE }}
+          PROD_SUPPORT_IMAP_UTILISATEUR: ${{ secrets.PROD_SUPPORT_IMAP_UTILISATEUR }}
+          PROD_SUPPORT_IMAP_MOT_DE_PASSE: ${{ secrets.PROD_SUPPORT_IMAP_MOT_DE_PASSE }}
         run: python deploy_ci.py deploy
 
       - name: Vérifier que le site répond (healthcheck)

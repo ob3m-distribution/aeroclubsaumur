@@ -3,9 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../inc/auth.php';
 require_once __DIR__ . '/../inc/mail.php';
+require_once __DIR__ . '/../inc/support.php';
 exiger_connexion();
-
-const SUPPORT_EMAIL = 'ob3m.distribution@gmail.com';
 
 $moi     = membre_connecte();
 $gestion = peut('membres.gerer');           // le bureau voit et traite tous les tickets
@@ -71,9 +70,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 . str_repeat('—', 40) . "\n" . count($pieces) . " pièce(s) jointe(s).\n\n"
                 . "→ Répondez directement à cet e-mail pour écrire à {$auteur}, ou traitez le ticket ici :\n{$lien}";
 
+            $corps .= support_pied_texte($tid);
+            $repliA = support_reply_to((string) $moi['email']);
             $envoi = $pieces
-                ? envoyer_email_pj(SUPPORT_EMAIL, $sujetMail, $corps, $pieces, (string) $moi['email'])
-                : envoyer_email(SUPPORT_EMAIL, $sujetMail, $corps, (string) $moi['email']);
+                ? envoyer_email_pj(SUPPORT_EMAIL, $sujetMail, $corps, $pieces, $repliA)
+                : envoyer_email(SUPPORT_EMAIL, $sujetMail, $corps, $repliA);
 
             journaliser('ticket.cree', 'ticket#' . $tid, $sujet);
             $_SESSION['message_succes'] = $envoi
@@ -126,33 +127,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         if ($cote === 'bureau') {
             // Alerte au membre : le bureau a répondu.
-            $dest  = (string) $ticket['membre_email'];
-            $sujet = sprintf('[Support Saumur #%d] Réponse du club — %s', $tid, $ticket['sujet']);
-            $htmlCorps =
-                '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;">Bonjour <strong>' . e($ticket['membre_nom']) . '</strong>,<br>'
-                . 'le club vient de répondre à votre demande <strong>« ' . e($ticket['sujet']) . ' »</strong> :</p>'
-                . '<div style="border-left:3px solid #B08D2C;background:#f8f9f9;padding:12px 16px;margin:0 0 16px;font-size:14px;line-height:1.6;white-space:pre-wrap;">'
-                . e($corps) . '</div>'
-                . '<p style="margin:0;font-size:14px;color:#55595b;">Pour poursuivre l’échange, répondez simplement à cet e-mail.</p>';
-            $texte = "Bonjour {$ticket['membre_nom']},\n\nLe club a répondu à votre demande « {$ticket['sujet']} » :\n\n"
-                . str_repeat('—', 40) . "\n" . $corps . "\n" . str_repeat('—', 40)
-                . "\n\nPour poursuivre l’échange, répondez simplement à cet e-mail.\n\nLe Saumur Air Club";
-            envoyer_email_html_pj($dest, $sujet, email_gabarit('Réponse à votre demande', $htmlCorps), $texte, [], SUPPORT_EMAIL);
-            $_SESSION['message_succes'] = 'Réponse envoyée au membre (' . $dest . ').';
+            support_envoyer_reponse_au_membre($ticket, $corps);
+            $_SESSION['message_succes'] = 'Réponse envoyée à ' . $ticket['membre_email'] . '.';
         } else {
             // Le membre relance : alerte au bureau.
-            $sujet = sprintf('[Support Saumur #%d] Nouvelle réponse — %s', $tid, $ticket['sujet']);
-            $lienTicket = 'https://' . ($_SERVER['HTTP_HOST'] ?? 'dev.aeroclub-saumur.fr') . '/admin/support.php?ticket=' . $tid;
-            $texte = "{$auteur} a ajouté une réponse au ticket n° {$tid} « {$ticket['sujet']} » :\n\n"
-                . $corps . "\n\n→ Répondez directement à cet e-mail pour lui écrire, ou ouvrez le ticket :\n"
-                . $lienTicket;
-            $htmlCorps =
-                '<p style="margin:0 0 14px;font-size:15px;line-height:1.6;"><strong>' . e($auteur) . '</strong> a ajouté une réponse au ticket n° ' . (int) $tid . ' <strong>« ' . e($ticket['sujet']) . ' »</strong> :</p>'
-                . '<div style="border-left:3px solid #B08D2C;background:#f8f9f9;padding:12px 16px;margin:0 0 20px;font-size:14px;line-height:1.6;white-space:pre-wrap;">'
-                . e($corps) . '</div>'
-                . '<p style="margin:0 0 22px;">' . email_bouton($lienTicket, 'Ouvrir le ticket') . '</p>'
-                . '<p style="margin:0;font-size:13px;line-height:1.6;color:#78859A;">Vous pouvez aussi répondre directement à cet e-mail pour lui écrire.</p>';
-            envoyer_email_html_pj(SUPPORT_EMAIL, $sujet, email_gabarit('Nouvelle réponse au ticket', $htmlCorps), $texte, [], (string) $moi['email']);
+            support_alerter_webmaster($ticket, 'Nouvelle réponse',
+                '<strong>' . e($auteur) . '</strong> a ajouté une réponse au ticket n° ' . (int) $tid . ' <strong>« ' . e($ticket['sujet']) . ' »</strong> :',
+                $corps, (string) $moi['email']);
             $_SESSION['message_succes'] = 'Votre réponse a bien été transmise.';
         }
         header('Location: ' . $retour, true, 303);

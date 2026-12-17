@@ -63,6 +63,12 @@ const HELLOASSO_CLIENT_SECRET = '{ha_secret}';
 const HELLOASSO_ORG_SLUG      = '{ha_slug}';
 const HELLOASSO_SANDBOX       = {ha_sandbox};
 
+/* Réponses par e-mail au support (boîte lue par taches/courrier-support.php). */
+const SUPPORT_REPONSE_EMAIL    = '{sup_adresse}';
+const SUPPORT_IMAP_HOTE        = '{sup_hote}';
+const SUPPORT_IMAP_UTILISATEUR = '{sup_user}';
+const SUPPORT_IMAP_MOT_DE_PASSE = '{sup_mdp}';
+
 /* Secret pour les scripts ponctuels proteges par jeton (taches/) —
    jamais code en dur dans un fichier versionne, voir PROD_INSTALLER_SECRET. */
 const INSTALLER_SECRET = '{installer_secret}';
@@ -89,6 +95,10 @@ def generer_config_local():
         ha_secret=echapper_php(os.environ.get("PROD_HELLOASSO_CLIENT_SECRET", "")),
         ha_slug=echapper_php(os.environ.get("PROD_HELLOASSO_ORG_SLUG", "")),
         ha_sandbox="true" if os.environ.get("PROD_HELLOASSO_SANDBOX", "").strip().lower() in ("1", "true", "oui") else "false",
+        sup_adresse=echapper_php(os.environ.get("PROD_SUPPORT_REPONSE_EMAIL", "")),
+        sup_hote=echapper_php(os.environ.get("PROD_SUPPORT_IMAP_HOTE", "") or "imap.ionos.fr"),
+        sup_user=echapper_php(os.environ.get("PROD_SUPPORT_IMAP_UTILISATEUR", "") or os.environ.get("PROD_SUPPORT_REPONSE_EMAIL", "")),
+        sup_mdp=echapper_php(os.environ.get("PROD_SUPPORT_IMAP_MOT_DE_PASSE", "")),
         installer_secret=echapper_php(os.environ.get("PROD_INSTALLER_SECRET", "")),
         ops_secret=echapper_php(os.environ.get("PROD_OPS_SECRET", "")),
     )
