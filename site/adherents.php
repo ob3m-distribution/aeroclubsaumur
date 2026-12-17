@@ -220,6 +220,7 @@ require __DIR__ . '/inc/header.php';
         </form>
         <p class="connexion__aide">
           <a href="/mot-de-passe-oublie">Mot de passe oublié ?</a><br>
+          <a href="/aide-connexion">Un problème pour vous connecter ? Écrivez au webmaster</a><br>
           Pas encore de compte ? <a href="<?= e(url('contact')) ?>">Contactez le secrétariat</a>.
         </p>
       </div>

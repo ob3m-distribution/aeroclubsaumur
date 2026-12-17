@@ -199,6 +199,25 @@ function inscription_enregistrer(int $membreId, int $annee, array $d, string $st
     return (int) db()->lastInsertId();
 }
 
+/**
+ * Sort un dossier de l'état « brouillon » dès qu'il est complet (toutes les
+ * informations obligatoires renseignées). Sans effet sur un autre statut ni sur une demande d'inscription.
+ * Retourne la liste des champs encore manquants (vide = dossier complet).
+ */
+function inscription_promouvoir_si_complet(int $id): array
+{
+    $s = db()->prepare('SELECT * FROM inscriptions WHERE id = ?');
+    $s->execute([$id]);
+    $row = $s->fetch();
+    if (!$row) return [];
+    $manque = inscription_manquants($row);
+    if (!$manque && $row['statut'] === 'brouillon' && $row['type'] === 'renouvellement') {
+        db()->prepare("UPDATE inscriptions SET statut = 'complet' WHERE id = ? AND statut = 'brouillon'")->execute([$id]);
+        journaliser('inscription.complet_auto', 'inscription#' . $id);
+    }
+    return $manque;
+}
+
 /** Résout une liste d'ids de membres en [id => "Prénom Nom"]. */
 function inscription_noms_membres(array $ids): array
 {

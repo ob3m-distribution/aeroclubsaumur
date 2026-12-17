@@ -22,6 +22,18 @@ $menu = [
     ['cle' => 'documentation', 'url' => '/admin/documentation.php', 'libelle' => 'Documentation site', 'droit' => null, 'super' => true],
 ];
 
+/** Pastille « Support » : tickets en attente (tous pour le bureau, les siens sinon). */
+$nbTicketsOuverts = 0;
+try {
+    if (peut('membres.gerer')) {
+        $nbTicketsOuverts = (int) db()->query("SELECT COUNT(*) FROM tickets WHERE statut <> 'resolu'")->fetchColumn();
+    } else {
+        $q = db()->prepare("SELECT COUNT(*) FROM tickets WHERE statut <> 'resolu' AND membre_id = ?");
+        $q->execute([(int) ($moi['id'] ?? 0)]);
+        $nbTicketsOuverts = (int) $q->fetchColumn();
+    }
+} catch (Throwable $e) { $nbTicketsOuverts = 0; }
+
 $msgSucces = $_SESSION['message_succes'] ?? null;
 $msgErreur = $_SESSION['message_erreur'] ?? null;
 unset($_SESSION['message_succes'], $_SESSION['message_erreur']);
@@ -35,7 +47,7 @@ unset($_SESSION['message_succes'], $_SESSION['message_erreur']);
 <meta name="robots" content="noindex, nofollow">
 <link rel="icon" href="/assets/img/favicon.png" type="image/png">
 <link rel="preload" href="/assets/fonts/Inter-latin.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/admin/assets/admin.css?v=23">
+<link rel="stylesheet" href="/admin/assets/admin.css?v=24">
 </head>
 <body>
 
@@ -58,6 +70,9 @@ unset($_SESSION['message_succes'], $_SESSION['message_erreur']);
           <li>
             <a href="<?= e($item['url']) ?>"<?= $actif === $item['cle'] ? ' aria-current="page"' : '' ?>>
               <?= e($item['libelle']) ?>
+              <?php if ($item['cle'] === 'support' && $nbTicketsOuverts > 0): ?>
+                <span class="bo__pastille" title="<?= $nbTicketsOuverts ?> ticket(s) en attente"><?= $nbTicketsOuverts ?><span class="visuellement-cache"> ticket(s) en attente</span></span>
+              <?php endif; ?>
             </a>
           </li>
         <?php endforeach; ?>

@@ -34,3 +34,11 @@ const HELLOASSO_CLIENT_ID     = 'VOTRE_CLIENT_ID_HELLOASSO';
 const HELLOASSO_CLIENT_SECRET = 'VOTRE_CLIENT_SECRET_HELLOASSO';
 const HELLOASSO_ORG_SLUG      = 'SLUG_DE_L_ASSOCIATION';
 const HELLOASSO_SANDBOX       = false;
+
+/** Réponses par e-mail au support (facultatif). Boîte créée chez l'hébergeur
+ *  (ex. support@aeroclub-saumur.fr) : les alertes envoyées au webmaster ont
+ *  cette adresse en « Répondre à », et taches/courrier-support.php la lit. */
+const SUPPORT_REPONSE_EMAIL     = '';
+const SUPPORT_IMAP_HOTE         = 'imap.ionos.fr';
+const SUPPORT_IMAP_UTILISATEUR  = '';
+const SUPPORT_IMAP_MOT_DE_PASSE = '';

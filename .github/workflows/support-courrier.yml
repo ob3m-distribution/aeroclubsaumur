@@ -1,0 +1,27 @@
+name: Réponses e-mail du support
+
+on:
+  schedule:
+    # Toutes les 5 minutes (GitHub peut retarder un peu les exécutions planifiées).
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+concurrency:
+  group: support-courrier
+  cancel-in-progress: false
+
+jobs:
+  courrier:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Lire la boîte support et transmettre les réponses
+        env:
+          OPS_SECRET: ${{ secrets.PROD_OPS_SECRET }}
+        run: |
+          # Sans secret, rien à faire (dépôt sans configuration de production).
+          if [ -z "$OPS_SECRET" ]; then echo "PROD_OPS_SECRET absent"; exit 0; fi
+          code=$(curl -s -m 100 -o resultat.txt -w "%{http_code}" -X POST \
+            "https://aeroclub-saumur.fr/taches/courrier-support.php" --data-urlencode "k=$OPS_SECRET")
+          cat resultat.txt
+          [ "$code" = "200" ] || { echo "HTTP $code"; exit 1; }
