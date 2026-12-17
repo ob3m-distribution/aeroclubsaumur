@@ -59,7 +59,9 @@ jobs:
 
   prod:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 25 min : la mise en ligne prod frôlait les 15 min (13,5 min le 18/11) et les a
+    # dépassées le 11/12 juste après la bascule, sautant healthcheck et migrations.
+    timeout-minutes: 25
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
