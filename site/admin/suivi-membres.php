@@ -269,10 +269,10 @@ $ajour = static function (?string $date) use ($fin): string {
   <?php if (!$demandes): ?>
     <p class="vide">Aucune demande de pré-inscription pour l’instant.</p>
   <?php else: ?>
-    <div class="tableau tableau--filtrable">
+    <div class="tableau tableau--filtrable tableau--cartes">
       <table>
         <thead>
-          <tr><th>Date</th><th>Nom</th><th>Prénom</th><th>Contact</th><th>Souhait</th><th>Statut</th><th>Documents</th><th></th></tr>
+          <tr><th data-mc="resume">Date</th><th data-mc="titre">Nom</th><th data-mc="resume">Prénom</th><th>Contact</th><th>Souhait</th><th data-mc="resume">Statut</th><th>Documents</th><th></th></tr>
         </thead>
         <tbody>
         <?php foreach ($demandes as $dm):
@@ -371,7 +371,7 @@ $ajour = static function (?string $date) use ($fin): string {
     </form>
     <?php endif; ?>
 
-    <div class="tableau tableau--suivi tableau--filtrable">
+    <div class="tableau tableau--suivi tableau--filtrable tableau--cartes">
       <table id="table-suivi">
         <thead>
           <tr>

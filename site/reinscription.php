@@ -137,6 +137,11 @@ require __DIR__ . '/inc/header.php';
       <div class="alerte alerte--erreur" role="alert">
         <strong>Il manque quelques informations pour valider le dossier.</strong>
         Vous pouvez tout de même l’enregistrer en brouillon.
+        <ul>
+<?php foreach ($erreurs as $msg): ?>
+          <li><?= e((string) $msg) ?></li>
+<?php endforeach; ?>
+        </ul>
       </div>
     <?php endif; ?>
 

@@ -86,9 +86,9 @@ require __DIR__ . '/inc/entete.php';
     <p style="color:var(--gris-700)">
       Ces bons ont été payés mais pas encore utilisés, et arrivent à échéance dans moins de deux mois.
     </p>
-    <div class="tableau">
+    <div class="tableau tableau--cartes">
       <table>
-        <thead><tr><th>Code du bon</th><th>Acheteur</th><th>Expire le</th><th></th></tr></thead>
+        <thead><tr><th data-mc="resume">Code du bon</th><th data-mc="titre">Acheteur</th><th data-mc="resume">Expire le</th><th></th></tr></thead>
         <tbody>
         <?php foreach ($bientot as $b): ?>
           <tr>
@@ -118,9 +118,9 @@ require __DIR__ . '/inc/entete.php';
     <?php if (!$derniers): ?>
       <p class="vide">Aucune demande pour l’instant.</p>
     <?php else: ?>
-      <div class="tableau">
+      <div class="tableau tableau--cartes">
         <table>
-          <thead><tr><th>Code du bon</th><th>Acheteur</th><th>Statut</th><th class="nombre">Date</th></tr></thead>
+          <thead><tr><th data-mc="resume">Code du bon</th><th data-mc="titre">Acheteur</th><th data-mc="resume">Statut</th><th class="nombre">Date</th></tr></thead>
           <tbody>
           <?php foreach ($derniers as $b): [$lib, $cls] = statut_bon($b); ?>
             <tr>

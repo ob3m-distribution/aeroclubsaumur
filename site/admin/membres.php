@@ -161,7 +161,7 @@ require __DIR__ . '/inc/entete.php';
     </button>
   </form>
 
-  <div class="tableau">
+  <div class="tableau tableau--cartes">
     <table id="table-membres">
       <thead>
         <tr>

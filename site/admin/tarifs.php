@@ -94,9 +94,9 @@ require __DIR__ . '/inc/entete.php';
         <span><?= e($nomCat) ?></span>
         <span class="muet"><?= count($parCategorie[$cat]) ?> tarif<?= count($parCategorie[$cat]) > 1 ? 's' : '' ?></span>
       </summary>
-      <div class="tableau">
+      <div class="tableau tableau--pile">
         <table>
-          <thead><tr><th>Prestation</th><th style="width:11rem">Prix (€)</th><th>Valeur d’origine</th></tr></thead>
+          <thead><tr><th>Prestation</th><th class="th-prix">Prix (€)</th><th>Valeur d’origine</th></tr></thead>
           <tbody>
           <?php foreach ($parCategorie[$cat] as $cle => [, $libelle, $defaut, $unite]):
               $actuel = tarif($cle); $change = isset($modifs['tarif.' . $cle]); ?>

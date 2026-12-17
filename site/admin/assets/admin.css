@@ -584,3 +584,85 @@ th.triable[data-sens="desc"]::after { content: ' ▼'; color: var(--gris-700); }
 .paiement-resultat ul { margin: 0 0 .25rem; padding-left: 1.1rem; font-size: .85rem; }
 .paiement-resultat li { margin-bottom: .2rem; }
 .paiement-resultat .champ-case { margin-top: .5rem; }
+
+/* ---------- Mobile : tableaux en cartes + tiroir de détail ---------------
+   Voir admin-mobile.js. Aucun défilement horizontal : une ligne = une carte,
+   un tap ouvre un tiroir qui monte du bas avec tous les champs de la ligne. */
+.mc-ouvrir { display: none; }
+.mc-verrou, .mc-verrou body { overflow: hidden; }
+.mc-fond {
+  position: fixed; inset: 0; z-index: 1000; background: rgba(20,24,32,.5);
+  display: flex; align-items: flex-end; opacity: 0; transition: opacity .2s;
+}
+.mc-fond.mc-ouvert { opacity: 1; }
+.mc-feuille {
+  width: 100%; max-height: 88vh; max-height: 88dvh; display: flex; flex-direction: column;
+  background: var(--blanc); border-radius: 18px 18px 0 0; box-shadow: 0 -8px 30px rgba(0,0,0,.25);
+  transform: translateY(100%); transition: transform .26s ease; padding-bottom: env(safe-area-inset-bottom);
+}
+.mc-ouvert .mc-feuille { transform: translateY(0); }
+.mc-feuille__tete {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  padding: .9rem 1rem; border-bottom: 1px solid var(--gris-200); font-size: 1.05rem;
+}
+.mc-feuille__fermer { min-width: 44px; min-height: 44px; border: 0; background: none; font-size: 1.2rem; cursor: pointer; }
+.mc-feuille__outils { display: flex; gap: .5rem; padding: .6rem 1rem 0; }
+.mc-feuille__outils:empty { display: none; }
+.mc-feuille__corps { overflow-y: auto; padding: .5rem 1rem 1rem; -webkit-overflow-scrolling: touch; }
+.mc-feuille__pied { padding: .6rem 1rem; border-top: 1px solid var(--gris-200); }
+.mc-feuille__ok { width: 100%; min-height: 46px; }
+.mc-section { padding: .7rem 0; border-bottom: 1px solid var(--gris-200); }
+.mc-section:last-child { border-bottom: 0; }
+.mc-section__lib { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--gris-500); margin-bottom: .3rem; }
+.mc-section__val { font-size: .95rem; }
+.mc-section__val select, .mc-section__val input[type="text"], .mc-section__val input[type="date"] {
+  max-width: 100%; min-height: 44px; font-size: 1rem;
+}
+.mc-section__val .btn { min-height: 44px; }
+.mc-section--case { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .35rem 0; }
+.mc-section--case .mc-section__lib { margin: 0; font-size: .9rem; text-transform: none; letter-spacing: 0; color: inherit; order: 1; flex: 1; }
+.mc-section--case .mc-section__val { order: 2; }
+.mc-section--case input[type="checkbox"] { width: 24px; height: 24px; }
+.mc-compte { display: block; margin-top: .25rem; font-size: .78rem; color: var(--gris-500); }
+
+@media (max-width: 760px) {
+  .tableau.mc { overflow: visible; border: 0; background: none; }
+  .tableau.mc table, .tableau.mc tbody, .tableau.mc tr, .tableau.mc td { display: block; min-width: 0 !important; width: auto; }
+  .tableau.mc thead { display: none; }
+  .tableau.mc tr {
+    position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem;
+    background: var(--blanc); border: 1px solid var(--gris-200); border-radius: 12px;
+    padding: .8rem .9rem; margin-bottom: .6rem; cursor: pointer;
+  }
+  .tableau.mc tbody tr:hover { background: var(--blanc); }
+  .tableau.mc td { padding: 0; border: 0; }
+  .tableau.mc td:not(.mc-case):not(.mc-titre):not(.mc-resume) { display: none; }
+  .tableau.mc td.mc-case { flex: 0 0 auto; }
+  .tableau.mc td.mc-case input { width: 24px; height: 24px; }
+  .tableau.mc td.mc-titre { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+  .tableau.mc td.mc-resume { flex: 1 0 100%; font-size: .85rem; }
+  .tableau.mc .mc-ouvrir {
+    display: inline-flex; align-items: center; justify-content: center; flex: 1 0 100%;
+    min-height: 40px; border: 1px solid var(--gris-300); border-radius: 8px; background: var(--gris-050);
+    font: inherit; font-size: .88rem; color: inherit; cursor: pointer;
+  }
+  .tableau--matrice.mc .col-membre { position: static; background: none; }
+}
+.th-prix { width: 11rem; }
+.bloc { min-width: 0; }
+
+/* Mobile : tableau à 2-3 colonnes empilé (tarifs) — sans défilement horizontal. */
+@media (max-width: 760px) {
+  .tableau--pile { overflow: visible; }
+  .tableau--pile table, .tableau--pile tbody, .tableau--pile tr, .tableau--pile td { display: block; width: auto; }
+  .tableau--pile thead { display: none; }
+  .tableau--pile tr { padding: .7rem .9rem; border-bottom: 1px solid var(--gris-200); }
+  .tableau--pile tr:last-child { border-bottom: 0; }
+  .tableau--pile td { padding: .15rem 0; border: 0; }
+  .tableau--pile td:last-child::before { content: "Valeur d’origine : "; }
+}
+.mc-barre { display: none; }
+@media (max-width: 760px) {
+  .mc-barre { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; font-size: .88rem; }
+  .mc-barre select { min-height: 44px; flex: 1 1 100%; font: inherit; }
+}
