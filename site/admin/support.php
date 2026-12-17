@@ -177,6 +177,16 @@ $titre = 'Support';
 $actif = 'support';
 require __DIR__ . '/inc/entete.php';
 
+?>
+<style>
+.fil-tickets{display:flex;flex-direction:column;gap:.7rem;margin:1rem 0}
+.bulle{max-width:78%;border-radius:10px;padding:.7rem .95rem}
+.bulle__meta{font-size:.72rem;color:var(--gris-500);margin-bottom:.2rem}
+.bulle__txt{font-size:.92rem;line-height:1.55}
+.bulle--membre{align-self:flex-start;background:var(--gris-100);border:1px solid var(--gris-200)}
+.bulle--bureau{align-self:flex-end;background:#eef2fb;border:1px solid #d4ddf1}
+</style>
+<?php
 if ($ticketVu):
     $rep = db()->prepare('SELECT * FROM ticket_reponses WHERE ticket_id = ? ORDER BY cree_le ASC');
     $rep->execute([(int) $ticketVu['id']]);
@@ -191,6 +201,10 @@ if ($ticketVu):
     </div>
     <p class="aide" style="margin:.4rem 0 0">
       De <strong><?= e($ticketVu['membre_nom']) ?></strong> &lt;<?= e($ticketVu['membre_email']) ?>&gt;
+      <?php if (($ticketVu['origine'] ?? 'membre') === 'public'): ?>
+        <span class="etat etat--attente" title="Ouvert depuis la page publique, sans être connecté">Non connecté</span>
+        <?php if (!empty($ticketVu['telephone'])): ?> · tél. <?= e($ticketVu['telephone']) ?><?php endif; ?>
+      <?php endif; ?>
       · priorité <?= e($ticketVu['priorite']) ?>
       · <?= e(date('d/m/Y à H:i', strtotime((string) $ticketVu['cree_le']))) ?>
       <?php if ((int) $ticketVu['nb_pieces'] > 0): ?> · <?= (int) $ticketVu['nb_pieces'] ?> pièce(s) jointe(s) (dans l’e-mail d’alerte)<?php endif; ?>
@@ -253,14 +267,6 @@ if ($gestion) {
 }
 ?>
 
-<style>
-.fil-tickets{display:flex;flex-direction:column;gap:.7rem;margin:1rem 0}
-.bulle{max-width:78%;border-radius:10px;padding:.7rem .95rem}
-.bulle__meta{font-size:.72rem;color:var(--gris-500);margin-bottom:.2rem}
-.bulle__txt{font-size:.92rem;line-height:1.55}
-.bulle--membre{align-self:flex-start;background:var(--gris-100);border:1px solid var(--gris-200)}
-.bulle--bureau{align-self:flex-end;background:#eef2fb;border:1px solid #d4ddf1}
-</style>
 
 <div class="detail">
   <div>
@@ -316,7 +322,7 @@ if ($gestion) {
               <tr>
                 <td>#<?= (int) $t['id'] ?></td>
                 <td style="font-size:.8rem"><?= e(date('d/m/Y', strtotime((string) $t['cree_le']))) ?></td>
-                <td><?= e($t['membre_nom']) ?></td>
+                <td><?= e($t['membre_nom']) ?><?php if (($t['origine'] ?? 'membre') === 'public'): ?> <span class="etat etat--attente">Non connecté</span><?php endif; ?></td>
                 <td><a href="/admin/support.php?ticket=<?= (int) $t['id'] ?>"><?= e($t['sujet']) ?></a></td>
                 <td style="font-size:.8rem"><?= e(ucfirst($t['priorite'])) ?></td>
                 <td><span class="etat etat--<?= e($c) ?>"><?= e($l) ?></span></td>
