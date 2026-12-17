@@ -121,7 +121,7 @@ require __DIR__ . '/inc/entete.php';
       Aucune modification pour l’instant : le site affiche ses textes et photos d’origine.
     </p>
   <?php else: ?>
-    <div class="tableau">
+    <div class="tableau tableau--cartes">
       <table>
         <thead>
           <tr><th>Emplacement</th><th>Contenu actuel</th><th>Modifié le</th><th></th></tr>

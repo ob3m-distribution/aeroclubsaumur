@@ -91,20 +91,20 @@ require __DIR__ . '/inc/entete.php';
       </form>
     <?php endforeach; endif; ?>
 
-    <div class="tableau tableau--bons">
+    <div class="tableau tableau--bons tableau--cartes">
       <table>
         <thead>
           <tr>
             <th>Date paiement</th>
-            <th>Nom</th>
-            <th>Prénom</th>
-            <th>N° de bon</th>
+            <th data-mc="titre">Nom</th>
+            <th data-mc="resume">Prénom</th>
+            <th data-mc="resume">N° de bon</th>
             <th>Vol</th>
             <th>Date de réalisation</th>
             <th>Pilote</th>
             <th>Offert à</th>
             <th>Fin de validité</th>
-            <th>Statut</th>
+            <th data-mc="resume">Statut</th>
             <?php if ($peutGerer): ?><th></th><?php endif; ?>
           </tr>
         </thead>

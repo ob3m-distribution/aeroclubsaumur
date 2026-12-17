@@ -308,9 +308,9 @@ if ($gestion) {
       <?php if (!$tousTickets): ?>
         <p class="vide">Aucun ticket pour le moment.</p>
       <?php else: ?>
-        <div class="tableau tableau--filtrable">
+        <div class="tableau tableau--filtrable tableau--cartes">
           <table>
-            <thead><tr><th>N°</th><th>Date</th><th>Membre</th><th>Sujet</th><th>Priorité</th><th>Statut</th><th></th></tr></thead>
+            <thead><tr><th data-mc="resume">N°</th><th>Date</th><th>Membre</th><th data-mc="titre">Sujet</th><th>Priorité</th><th data-mc="resume">Statut</th><th></th></tr></thead>
             <tbody>
             <?php foreach ($tousTickets as $t): [$l, $c] = $stTicket[$t['statut']] ?? [$t['statut'], 'attente']; ?>
               <tr>
@@ -335,9 +335,9 @@ if ($gestion) {
       <?php if (!$mesTickets): ?>
         <p class="vide">Vous n’avez pas encore ouvert de ticket.</p>
       <?php else: ?>
-        <div class="tableau tableau--filtrable">
+        <div class="tableau tableau--filtrable tableau--cartes">
           <table>
-            <thead><tr><th>N°</th><th>Date</th><th>Sujet</th><th>Priorité</th><th>Statut</th><th></th></tr></thead>
+            <thead><tr><th data-mc="resume">N°</th><th>Date</th><th data-mc="titre">Sujet</th><th>Priorité</th><th data-mc="resume">Statut</th><th></th></tr></thead>
             <tbody>
             <?php foreach ($mesTickets as $t): [$l, $c] = $stTicket[$t['statut']] ?? [$t['statut'], 'attente']; ?>
               <tr>
