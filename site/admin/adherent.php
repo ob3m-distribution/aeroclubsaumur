@@ -206,6 +206,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && $id) {
     db()->prepare('UPDATE inscriptions SET ' . implode(', ', $set) . ' WHERE id = ?')->execute($vals);
     journaliser('inscription.dossier_maj', 'inscription#' . $id);
     if (empty($_SESSION['message_erreur'])) $_SESSION['message_succes'] = 'Dossier enregistré.';
+    // Un dossier de réinscription saisi par le bureau sort du « brouillon » dès qu'il est complet.
+    $manqueApres = inscription_promouvoir_si_complet($id);
+    if ($manqueApres && (db()->query('SELECT statut FROM inscriptions WHERE id = ' . (int) $id)->fetchColumn() === 'brouillon')
+        && empty($_SESSION['message_erreur'])) {
+        $_SESSION['message_succes'] = 'Dossier enregistré, mais encore en brouillon : il manque ' . implode(' ', array_map(fn($m) => rtrim((string) $m, '.') . '.', $manqueApres));
+    }
 
     // Le nom, le prénom et le courriel de la fiche alimentent aussi le compte du
     // membre (liste « Adhérents », envoi des liens, connexion) : sans cela, une

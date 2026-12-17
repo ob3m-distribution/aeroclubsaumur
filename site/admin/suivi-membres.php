@@ -157,6 +157,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if ($flags['cotisation'] && isset(MODES_PAIEMENT_INSCRIPTION[$modeChoisi])) {
             db()->prepare('UPDATE inscriptions SET mode_paiement = ? WHERE id = ?')->execute([$modeChoisi, $id]);
         }
+        // Un brouillon complet passe d'abord en « complet » ; un brouillon incomplet reste tel quel, avec la liste de ce qui manque.
+        $manqueBrouillon = inscription_promouvoir_si_complet($id);
         if ($flags['cotisation']) {
             db()->prepare("UPDATE inscriptions SET statut = 'valide', valide_le = COALESCE(valide_le, NOW()),
                            valide_par = COALESCE(valide_par, ?) WHERE id = ? AND statut IN ('complet','paye')")
@@ -167,6 +169,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         }
         journaliser('inscription.valide', 'inscription#' . $id, implode(',', array_keys(array_filter($flags))));
         $_SESSION['message_succes'] = 'Suivi mis à jour.';
+        $statutApres = db()->prepare('SELECT statut FROM inscriptions WHERE id = ?');
+        $statutApres->execute([$id]);
+        if ($flags['cotisation'] && $statutApres->fetchColumn() === 'brouillon') {
+            unset($_SESSION['message_succes']);
+            $_SESSION['message_erreur'] = 'Cotisation notée, mais le dossier reste en brouillon : il manque '
+                . implode(' ', array_map(fn($m) => rtrim((string) $m, '.') . '.', $manqueBrouillon))
+                . ' Ouvrez la fiche (nom du membre) pour compléter, puis revalidez.';
+        }
     }
     $ongletRetour = in_array($action, ['lien_preinscription'], true) ? 'nouvelle' : 'reinscription';
     $ancre = $action === 'valider' ? '#i-' . (int) ($_POST['id'] ?? 0) : '';

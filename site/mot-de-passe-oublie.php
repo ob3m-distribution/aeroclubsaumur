@@ -63,7 +63,8 @@ require __DIR__ . '/inc/header.php';
             </div>
             <button class="bouton" type="submit">Envoyer le lien</button>
           </form>
-          <p class="connexion__aide"><a href="<?= e(url('adherents')) ?>">Retour à la connexion</a></p>
+          <p class="connexion__aide"><a href="<?= e(url('adherents')) ?>">Retour à la connexion</a><br>
+            <a href="/aide-connexion">Le lien ne fonctionne pas ? Écrivez au webmaster</a></p>
         <?php endif; ?>
       </div>
     </div>
