@@ -366,6 +366,12 @@ $ajour = static function (?string $date) use ($fin): string {
       </form>
     <?php endforeach; ?>
 
+    <div class="recherche-suivi">
+      <label for="f-recherche-suivi" class="visuellement-cache">Rechercher un adhérent</label>
+      <input type="search" id="f-recherche-suivi" placeholder="Rechercher par nom, prénom ou e-mail…" autocomplete="off">
+      <span class="muet" id="nb-recherche-suivi" aria-live="polite"></span>
+    </div>
+
     <?php if ($peutEnvoyer): ?>
     <form method="post" id="lien-groupe" class="membres-selection">
       <input type="hidden" name="csrf" value="<?= e(jeton_csrf()) ?>">
@@ -396,7 +402,7 @@ $ajour = static function (?string $date) use ($fin): string {
         </thead>
         <tbody>
         <?php foreach ($lignes as $l): $ff = 'form="suivif-' . (int) $l['id'] . '"'; ?>
-          <tr id="i-<?= (int) $l['id'] ?>">
+          <tr id="i-<?= (int) $l['id'] ?>" data-texte="<?= e(mb_strtolower(trim(($l['m_prenom'] ?? $l['prenom']) . ' ' . ($l['m_nom'] ?? $l['nom']) . ' ' . ($l['m_nom'] ?? $l['nom']) . ' ' . ($l['m_prenom'] ?? $l['prenom']) . ' ' . ($l['m_email'] ?? '') . ' ' . ($l['courriel'] ?? '')))) ?>">
             <?php if ($peutEnvoyer): ?><td class="col-case"><input type="checkbox" name="ids[]" value="<?= (int) $l['id'] ?>" form="lien-groupe" aria-label="Sélectionner ce dossier"></td><?php endif; ?>
             <td>
               <?php $nomMembre = e(trim(($l['m_prenom'] ?? $l['prenom']) . ' ' . ($l['m_nom'] ?? $l['nom']))); ?>
@@ -462,6 +468,31 @@ $ajour = static function (?string $date) use ($fin): string {
 </div>
 
 <?php endif; /* onglet */ ?>
+
+<?php if ($onglet === 'reinscription' && $lignes): ?>
+<script>
+// Recherche par nom / prénom / e-mail (insensible aux accents et à la casse).
+(function () {
+  var table = document.getElementById('table-suivi');
+  var champ = document.getElementById('f-recherche-suivi');
+  var info = document.getElementById('nb-recherche-suivi');
+  if (!table || !champ) return;
+  var lignes = [].slice.call(table.tBodies[0].rows);
+  function norm(t) { return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim(); }
+  lignes.forEach(function (tr) { tr.dataset.texteNorm = norm(tr.dataset.texte || ''); });
+  champ.addEventListener('input', function () {
+    var mots = norm(champ.value).split(' ').filter(Boolean);
+    var nb = 0;
+    lignes.forEach(function (tr) {
+      var ok = mots.every(function (m) { return tr.dataset.texteNorm.indexOf(m) !== -1; });
+      if (ok) { tr.removeAttribute('data-cache'); nb++; } else tr.setAttribute('data-cache', '');
+    });
+    info.textContent = mots.length ? nb + ' résultat' + (nb > 1 ? 's' : '') : '';
+    table.dispatchEvent(new CustomEvent('tableau:filtrer'));
+  });
+})();
+</script>
+<?php endif; ?>
 
 <?php if ($peutEnvoyer && $onglet === 'reinscription' && $lignes): ?>
 <script>

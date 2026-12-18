@@ -548,6 +548,13 @@ th.tbl-triable[data-tri=desc] .tbl-lib::after { content:' ↓'; color:var(--or,#
   border-radius: 999px; padding: .15rem .55rem; background: var(--gris-050); cursor: pointer; }
 .membres-filtres label:has(input:checked) { border-color: var(--rouge); background: #fff; font-weight: 600; }
 .membres-filtres input { margin: 0; }
+/* Suivi des adhérents : recherche nom / prénom / e-mail */
+.recherche-suivi { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin-bottom: .75rem; }
+.recherche-suivi input[type="search"] { flex: 1 1 18rem; max-width: 28rem; min-width: 0; width: 100%; box-sizing: border-box;
+  font: inherit; padding: .55rem .75rem; border: 1px solid var(--gris-200); border-radius: 8px; background: #fff; }
+@media (max-width: 760px) {
+  .recherche-suivi input[type="search"] { flex-basis: 100%; max-width: none; font-size: 16px; /* évite le zoom iOS */ }
+}
 .membres-selection { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; margin-bottom: .75rem;
   padding: .6rem .8rem; border-radius: 8px; background: var(--gris-050); font-size: .875rem; }
 th.triable { cursor: pointer; user-select: none; white-space: nowrap; }
