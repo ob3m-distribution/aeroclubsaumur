@@ -81,6 +81,8 @@ try {
             if (!$ticket || courrier_automatique($h, $from) || $from === '') { $bilan['ignores']++; continue; }
 
             $corps = mb_substr(courrier_sans_citation($texte), 0, 8000);
+            $pieces = courrier_pieces($brut, support_types_pj());
+            if ($corps === '' && $pieces) $corps = '(voir pièce(s) jointe(s))';
             if ($corps === '') { $bilan['ignores']++; continue; }
 
             $demandeur = mb_strtolower((string) $ticket['membre_email']);
@@ -95,19 +97,19 @@ try {
             }
 
             if ($bureau !== null) {
-                db()->prepare('INSERT INTO ticket_reponses (ticket_id, auteur_id, auteur_nom, cote, corps) VALUES (?,?,?,?,?)')
-                    ->execute([(int) $ticket['id'], (int) $bureau['id'], trim($bureau['prenom'] . ' ' . $bureau['nom']), 'bureau', $corps]);
+                db()->prepare('INSERT INTO ticket_reponses (ticket_id, auteur_id, auteur_nom, cote, corps, pieces) VALUES (?,?,?,?,?,?)')
+                    ->execute([(int) $ticket['id'], (int) $bureau['id'], trim($bureau['prenom'] . ' ' . $bureau['nom']), 'bureau', $corps, support_noms_pieces($pieces)]);
                 db()->prepare("UPDATE tickets SET statut = 'en_cours' WHERE id = ?")->execute([(int) $ticket['id']]);
-                support_envoyer_reponse_au_membre($ticket, $corps);
+                support_envoyer_reponse_au_membre($ticket, $corps, $pieces);
                 journaliser('ticket.reponse_par_mail', 'ticket#' . $ticket['id'], 'bureau');
                 $bilan['bureau']++;
             } elseif ($from === $demandeur) {
-                db()->prepare('INSERT INTO ticket_reponses (ticket_id, auteur_id, auteur_nom, cote, corps) VALUES (?,?,?,?,?)')
-                    ->execute([(int) $ticket['id'], (int) ($ticket['membre_id'] ?? 0), (string) $ticket['membre_nom'], 'membre', $corps]);
+                db()->prepare('INSERT INTO ticket_reponses (ticket_id, auteur_id, auteur_nom, cote, corps, pieces) VALUES (?,?,?,?,?,?)')
+                    ->execute([(int) $ticket['id'], (int) ($ticket['membre_id'] ?? 0), (string) $ticket['membre_nom'], 'membre', $corps, support_noms_pieces($pieces)]);
                 db()->prepare("UPDATE tickets SET statut = 'ouvert' WHERE id = ?")->execute([(int) $ticket['id']]);
                 support_alerter_webmaster($ticket, 'Nouvelle réponse',
                     '<strong>' . e((string) $ticket['membre_nom']) . '</strong> a répondu au ticket n° ' . (int) $ticket['id'] . ' <strong>« ' . e((string) $ticket['sujet']) . ' »</strong> :',
-                    $corps, $demandeur);
+                    $corps, $demandeur, $pieces);
                 journaliser('ticket.reponse_par_mail', 'ticket#' . $ticket['id'], 'demandeur');
                 $bilan['demandeur']++;
             } else {

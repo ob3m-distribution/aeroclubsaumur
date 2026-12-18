@@ -127,3 +127,47 @@ function courrier_sans_citation(string $texte): string
     }
     return trim(implode("\n", $out));
 }
+
+/**
+ * Pièces jointes d'un message : [['nom','type','data'], …] (extensions acceptées
+ * par le support seulement, 8 fichiers et 15 Mo au maximum au total).
+ */
+function courrier_pieces(string $brut, array $acceptees): array
+{
+    [$h, $corps] = courrier_decouper($brut);
+    $out = [];
+    $total = 0;
+    courrier_pieces_partie($h, $corps, $acceptees, $out, $total);
+    return $out;
+}
+
+function courrier_pieces_partie(array $h, string $corps, array $acceptees, array &$out, int &$total): void
+{
+    $type = $h['content-type'] ?? 'text/plain';
+    $mime = strtolower(trim(explode(';', $type)[0]));
+    if (str_starts_with($mime, 'multipart/')) {
+        $b = courrier_param($type, 'boundary');
+        if ($b === '') return;
+        foreach (explode('--' . $b, $corps) as $partie) {
+            $partie = ltrim($partie, "\n");
+            if ($partie === '' || str_starts_with($partie, '--')) continue;
+            [$ph, $pc] = courrier_decouper($partie);
+            courrier_pieces_partie($ph, $pc, $acceptees, $out, $total);
+        }
+        return;
+    }
+    $dispo = $h['content-disposition'] ?? '';
+    $nom = courrier_param($dispo, 'filename');
+    if ($nom === '') $nom = courrier_param($type, 'name');
+    if ($nom === '' ) return;                       // corps du message, image intégrée sans nom…
+    $nom = trim((string) mb_decode_mimeheader($nom));
+    $nom = preg_replace('/[\r\n"\/\\\\]/', '', $nom);
+    $ext = strtolower(pathinfo((string) $nom, PATHINFO_EXTENSION));
+    if (!isset($acceptees[$ext]) || count($out) >= 8) return;
+    $enc = strtolower(trim($h['content-transfer-encoding'] ?? ''));
+    $data = $enc === 'base64' ? (string) base64_decode($corps, false)
+          : ($enc === 'quoted-printable' ? quoted_printable_decode($corps) : $corps);
+    $total += strlen($data);
+    if ($total > 15 * 1024 * 1024 || $data === '') return;
+    $out[] = ['nom' => (string) $nom, 'type' => $acceptees[$ext], 'data' => $data];
+}

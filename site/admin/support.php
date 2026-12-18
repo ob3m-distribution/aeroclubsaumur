@@ -14,6 +14,11 @@ $stTicket = ['ouvert' => ['Ouvert', 'attente'], 'en_cours' => ['En cours', 'plan
 /*  Actions (POST)                                                     */
 /* ------------------------------------------------------------------ */
 if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
+    if (!$_POST && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+        $_SESSION['message_erreur'] = 'Envoi refusé : les fichiers sont trop volumineux pour le serveur (limite ' . ini_get('post_max_size') . '). Réduisez-les ou envoyez-les un par un.';
+        header('Location: ' . ($_SERVER['REQUEST_URI'] ?? '/admin/support.php'), true, 303);
+        exit;
+    }
     if (!jeton_csrf_valide($_POST['csrf'] ?? null)) {
         $_SESSION['message_erreur'] = 'Session expirée, action annulée.';
         header('Location: /admin/support.php', true, 303);
@@ -27,31 +32,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $message  = trim((string) ($_POST['message'] ?? ''));
         $priorite = in_array($_POST['priorite'] ?? '', ['basse', 'normale', 'haute'], true) ? $_POST['priorite'] : 'normale';
 
-        $pieces = []; $tropGros = false; $mauvaisType = false; $total = 0;
-        $okExt = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'pdf'];
-        if (!empty($_FILES['pj']) && is_array($_FILES['pj']['name'])) {
-            $n = count($_FILES['pj']['name']);
-            for ($i = 0; $i < $n && $i < 6; $i++) {
-                if (($_FILES['pj']['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) continue;
-                $tmp = $_FILES['pj']['tmp_name'][$i];
-                $nom = (string) $_FILES['pj']['name'][$i];
-                $ext = strtolower(pathinfo($nom, PATHINFO_EXTENSION));
-                if (!in_array($ext, $okExt, true)) { $mauvaisType = true; continue; }
-                if (!is_uploaded_file($tmp)) continue;
-                $total += (int) filesize($tmp);
-                if ($total > 12 * 1024 * 1024) { $tropGros = true; break; }
-                $pieces[] = ['nom' => $nom,
-                    'type' => $ext === 'pdf' ? 'application/pdf' : 'image/' . ($ext === 'jpg' ? 'jpeg' : $ext),
-                    'data' => file_get_contents($tmp)];
-            }
-        }
+        $lu = support_lire_pieces('pj');
+        $pieces = $lu['pieces'];
 
         if ($sujet === '' || $message === '') {
             $_SESSION['message_erreur'] = 'Merci d’indiquer un sujet et un message.';
-        } elseif ($tropGros) {
-            $_SESSION['message_erreur'] = 'Les pièces jointes dépassent 12 Mo au total.';
-        } elseif ($mauvaisType) {
-            $_SESSION['message_erreur'] = 'Pièces acceptées : images et PDF uniquement.';
+        } elseif ($lu['erreur'] !== null) {
+            $_SESSION['message_erreur'] = $lu['erreur'];
         } else {
             $auteur = trim($moi['prenom'] . ' ' . $moi['nom']);
             $role   = libelle_roles($moi);
@@ -112,28 +99,36 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
 
         // Réponse
         $corps = trim((string) ($_POST['reponse'] ?? ''));
-        if ($corps === '') {
+        $lu = support_lire_pieces('pj');
+        if ($lu['erreur'] !== null) {
+            $_SESSION['message_erreur'] = $lu['erreur'];
+            header('Location: ' . $retour, true, 303); exit;
+        }
+        $pieces = $lu['pieces'];
+        if ($corps === '' && !$pieces) {
             $_SESSION['message_erreur'] = 'Votre réponse est vide.';
             header('Location: ' . $retour, true, 303); exit;
         }
+        if ($corps === '') $corps = '(voir pièce(s) jointe(s))';
         $auteur = trim($moi['prenom'] . ' ' . $moi['nom']);
         $cote   = $gestion ? 'bureau' : 'membre';
-        db()->prepare('INSERT INTO ticket_reponses (ticket_id, auteur_id, auteur_nom, cote, corps)
-                       VALUES (?,?,?,?,?)')
-            ->execute([$tid, (int) $moi['id'], $auteur, $cote, mb_substr($corps, 0, 8000)]);
+        db()->prepare('INSERT INTO ticket_reponses (ticket_id, auteur_id, auteur_nom, cote, corps, pieces)
+                       VALUES (?,?,?,?,?,?)')
+            ->execute([$tid, (int) $moi['id'], $auteur, $cote, mb_substr($corps, 0, 8000), support_noms_pieces($pieces)]);
         db()->prepare('UPDATE tickets SET statut = ? WHERE id = ?')
             ->execute([$cote === 'bureau' ? 'en_cours' : 'ouvert', $tid]);
         journaliser('ticket.reponse', 'ticket#' . $tid);
 
         if ($cote === 'bureau') {
             // Alerte au membre : le bureau a répondu.
-            support_envoyer_reponse_au_membre($ticket, $corps);
-            $_SESSION['message_succes'] = 'Réponse envoyée à ' . $ticket['membre_email'] . '.';
+            $envoi = support_envoyer_reponse_au_membre($ticket, $corps, $pieces);
+            $_SESSION['message_succes'] = 'Réponse envoyée à ' . $ticket['membre_email'] . ($pieces ? ' avec ' . count($pieces) . ' pièce(s) jointe(s)' : '') . '.';
+            if (!$envoi) { unset($_SESSION['message_succes']); $_SESSION['message_erreur'] = 'La réponse est enregistrée, mais l’e-mail n’a pas pu partir (pièces trop lourdes ?). Réessayez avec moins de fichiers.'; }
         } else {
             // Le membre relance : alerte au bureau.
             support_alerter_webmaster($ticket, 'Nouvelle réponse',
                 '<strong>' . e($auteur) . '</strong> a ajouté une réponse au ticket n° ' . (int) $tid . ' <strong>« ' . e($ticket['sujet']) . ' »</strong> :',
-                $corps, (string) $moi['email']);
+                $corps, (string) $moi['email'], $pieces);
             $_SESSION['message_succes'] = 'Votre réponse a bien été transmise.';
         }
         header('Location: ' . $retour, true, 303);
@@ -164,6 +159,7 @@ require __DIR__ . '/inc/entete.php';
 .bulle{max-width:78%;border-radius:10px;padding:.7rem .95rem}
 .bulle__meta{font-size:.72rem;color:var(--gris-500);margin-bottom:.2rem}
 .bulle__txt{font-size:.92rem;line-height:1.55}
+.bulle__pj{margin-top:.4rem;font-size:.8rem;overflow-wrap:anywhere}
 .bulle--membre{align-self:flex-start;background:var(--gris-100);border:1px solid var(--gris-200)}
 .bulle--bureau{align-self:flex-end;background:#eef2fb;border:1px solid #d4ddf1}
 </style>
@@ -201,6 +197,7 @@ if ($ticketVu):
       <div class="bulle bulle--<?= $r['cote'] === 'bureau' ? 'bureau' : 'membre' ?>">
         <div class="bulle__meta"><?= $r['cote'] === 'bureau' ? 'Club' : e($r['auteur_nom']) ?> · <?= e(date('d/m à H:i', strtotime((string) $r['cree_le']))) ?></div>
         <div class="bulle__txt"><?= nl2br(e($r['corps'])) ?></div>
+        <?php if (!empty($r['pieces'])): ?><div class="bulle__pj">📎 <?= e(str_replace(' | ', ' · ', (string) $r['pieces'])) ?> <span class="muet">(envoyé(s) par e-mail)</span></div><?php endif; ?>
       </div>
     <?php endforeach; ?>
   </div>
@@ -211,12 +208,17 @@ if ($ticketVu):
     <?php if ($gestion): ?>
       <p class="aide" style="margin:0 0 .6rem">Votre réponse est envoyée par e-mail au membre. Il pourra vous répondre en retour (l’échange revient sur votre boîte).</p>
     <?php endif; ?>
-    <form method="post">
+    <form method="post" enctype="multipart/form-data">
       <input type="hidden" name="csrf" value="<?= e(jeton_csrf()) ?>">
       <input type="hidden" name="action" value="repondre">
       <input type="hidden" name="ticket" value="<?= (int) $ticketVu['id'] ?>">
       <div class="champ">
-        <textarea name="reponse" rows="5" maxlength="8000" required placeholder="Écrivez votre réponse…"></textarea>
+        <textarea name="reponse" rows="5" maxlength="8000" placeholder="Écrivez votre réponse…"></textarea>
+      </div>
+      <div class="champ">
+        <label for="pj-rep">Pièces jointes <span class="muet">(photos, vidéos, PDF, documents : 8 fichiers, 15 Mo au total)</span></label>
+        <input type="file" id="pj-rep" name="pj[]" multiple accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv">
+        <p class="aide" style="margin:.3rem 0 0">Les fichiers partent en pièces jointes de l’e-mail : une vidéo lourde passe mieux en plusieurs envois ou via un lien.</p>
       </div>
       <div class="actions" style="margin-top:.8rem;display:flex;gap:.6rem;flex-wrap:wrap">
         <button type="submit" class="btn">Envoyer la réponse</button>
@@ -280,8 +282,8 @@ if ($gestion) {
                     placeholder="Décrivez le plus précisément possible : sur quelle page, ce que vous attendiez, ce qui s’est passé…"></textarea>
         </div>
         <div class="champ">
-          <label for="pj">Pièces jointes <span class="muet">(images ou PDF, 6 max, 12 Mo au total)</span></label>
-          <input type="file" id="pj" name="pj[]" multiple accept="image/*,.pdf">
+          <label for="pj">Pièces jointes <span class="muet">(photos, vidéos, PDF, documents : 8 fichiers, 15 Mo au total)</span></label>
+          <input type="file" id="pj" name="pj[]" multiple accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv">
         </div>
         <div class="actions" style="margin-top:1rem">
           <button type="submit" class="btn">Envoyer le ticket</button>
