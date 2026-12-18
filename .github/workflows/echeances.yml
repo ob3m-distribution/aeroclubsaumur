@@ -1,0 +1,33 @@
+name: Échéances licences et certificats
+
+on:
+  schedule:
+    # Chaque matin vers 7 h (heure de Paris en été, 6 h en hiver).
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+    inputs:
+      simulation:
+        description: "Simulation : ne rien envoyer, afficher seulement ce qui partirait (oui/non)"
+        default: "non"
+
+concurrency:
+  group: echeances
+  cancel-in-progress: false
+
+jobs:
+  echeances:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Envoyer les rappels et le récapitulatif du lundi
+        env:
+          OPS_SECRET: ${{ secrets.PROD_OPS_SECRET }}
+          SIMULATION: ${{ github.event.inputs.simulation }}
+        run: |
+          if [ -z "$OPS_SECRET" ]; then echo "PROD_OPS_SECRET absent"; exit 0; fi
+          extra=""
+          if [ "$SIMULATION" = "oui" ]; then extra="--data-urlencode dry=1"; fi
+          code=$(curl -s -m 280 -o resultat.txt -w "%{http_code}" -X POST \
+            "https://aeroclub-saumur.fr/taches/echeances.php" --data-urlencode "k=$OPS_SECRET" $extra)
+          cat resultat.txt
+          [ "$code" = "200" ] || { echo "HTTP $code"; exit 1; }
