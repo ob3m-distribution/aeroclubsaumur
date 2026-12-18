@@ -1194,6 +1194,10 @@ a:hover { color: var(--bleu-encre); }
 .bib-doc:hover .bib-doc__go { opacity: 1; }
 .bib-doc mark { background: rgba(176,141,44,.28); color: inherit; border-radius: 3px; padding: 0 1px; }
 .bib-vide { padding: 1.4rem .4rem; color: var(--gris-700); }
+.bib-mesdocs { background: var(--blanc); border: 1px solid var(--gris-200); border-radius: 10px; padding: .35rem; }
+.bib-mesdocs .bib-doc__n { white-space: normal; }
+.bib-doc__meta { display: block; font-size: .78rem; color: var(--gris-500); margin-top: .1rem; }
+.bib-doc__perime { color: #C0392B; font-weight: 600; }
 .bib-aucun { margin-top: 1.25rem; padding: 1.25rem 1.4rem; background: var(--gris-100);
   border-left: 3px solid var(--or); border-radius: var(--rayon); color: var(--gris-700); }
 
@@ -1219,7 +1223,7 @@ a:hover { color: var(--bleu-encre); }
 .bib-acc > summary::-webkit-details-marker { display: none; }
 .bib-acc > summary h2 { margin: 0; font-size: 1.2rem; }
 .bib-acc[open] > summary .bib-chev { transform: rotate(180deg); }
-.bib-acc > form { padding: 0 1.5rem 1.5rem; }
+.bib-acc > form, .bib-acc > .bib-acc__corps { padding: 0 1.5rem 1.5rem; }
 .bib-acc + .bib-acc { margin-top: 1rem; }
 .bib-acc__txt { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
 .bib-acc__desc { font-size: .88rem; color: var(--gris-700); line-height: 1.4; }
