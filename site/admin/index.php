@@ -7,6 +7,31 @@ exiger_connexion();
 
 $pdo = db();
 
+/* Rappel manuel d'une échéance (bouton « Envoyer un rappel »). */
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['action'] ?? '') === 'rappel_echeance') {
+    require_once __DIR__ . '/../inc/echeances.php';
+    if (!jeton_csrf_valide($_POST['csrf'] ?? null)) {
+        $_SESSION['message_erreur'] = 'Session expirée, rien envoyé.';
+    } elseif (!peut('membres.relancer')) {
+        $_SESSION['message_erreur'] = 'Vous n’avez pas l’autorisation d’envoyer ce rappel.';
+    } else {
+        $cible = null;   // on recalcule : rien n'est pris tel quel du formulaire
+        foreach (echeances_calculer()['bientot'] as $l) {
+            if ($l['membre_id'] === (int) ($_POST['membre'] ?? 0) && $l['doc'] === (string) ($_POST['doc'] ?? '')) { $cible = $l; break; }
+        }
+        if ($cible === null || !filter_var($cible['email'], FILTER_VALIDATE_EMAIL)) {
+            $_SESSION['message_erreur'] = 'Ce rappel n’est plus nécessaire (échéance renouvelée ou adresse manquante).';
+        } elseif (email_rappel_echeance($cible)) {
+            journaliser('echeance.rappel_manuel', 'membre#' . $cible['membre_id'], $cible['doc'] . ' ' . $cible['date']);
+            $_SESSION['message_succes'] = 'Rappel envoyé à ' . $cible['prenom'] . ' ' . $cible['nom'] . '.';
+        } else {
+            $_SESSION['message_erreur'] = 'L’e-mail n’a pas pu partir. Merci de réessayer.';
+        }
+    }
+    header('Location: /admin/', true, 303);
+    exit;
+}
+
 /* Les chiffres et les acheteurs des bons ne concernent que le rôle Bons
    cadeaux (et les super administrateurs) : les autres membres connectés
    voient seulement leurs raccourcis. */
@@ -27,6 +52,7 @@ if (!$voitBons) {
         <a class="btn btn--contour" href="/admin/support.php">Support</a>
       </div>
     </div>
+    <?php require __DIR__ . '/inc/echeances-bloc.php'; ?>
     <?php
     require __DIR__ . '/inc/pied.php';
     exit;
@@ -104,6 +130,8 @@ require __DIR__ . '/inc/entete.php';
     </div>
   </div>
 <?php endif; ?>
+
+<?php require __DIR__ . '/inc/echeances-bloc.php'; ?>
 
 <div class="detail">
 
