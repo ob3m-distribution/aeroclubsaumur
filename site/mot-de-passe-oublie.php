@@ -20,10 +20,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $erreur = 'Adresse e-mail invalide.';
         } else {
             // On cherche le compte, mais on répond toujours pareil (pas de fuite).
-            $stmt = db()->prepare('SELECT id, prenom, email FROM membres WHERE email = ? AND actif = 1 LIMIT 1');
+            // Compte actif, ou jamais activé (invitation non utilisée) : un compte
+            // suspendu par le bureau ne reçoit rien, le lien le réactiverait.
+            $stmt = db()->prepare('SELECT id, prenom, email, actif, derniere_connexion FROM membres WHERE email = ? LIMIT 1');
             $stmt->execute([$email]);
             $m = $stmt->fetch();
-            if ($m) {
+            if ($m && ((int) $m['actif'] === 1 || compte_en_attente_activation($m))) {
                 $token = creer_token_reset((int) $m['id'], 24);
                 $lien = 'https://' . ($_SERVER['HTTP_HOST'] ?? 'dev.aeroclub-saumur.fr')
                       . '/reinitialiser-mot-de-passe?token=' . $token;
