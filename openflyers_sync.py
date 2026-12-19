@@ -1194,6 +1194,31 @@ def controler(aujourdhui):
     ligne("Produits 131, total", euros(sum(sum(v) for _, v in A["recettes"])), "", f"{len(A['recettes'])} comptes non nuls")
     ligne("Encaissements 132, total", euros(sum(x[1] for x in A["encaissements"])), "", "")
 
+    # Recherche d'un solde connu (fourni par le trésorier, écran Utilisateurs d'OpenFlyers) :
+    # quelles valeurs de paramètres du rapport 130 le redonnent ? On n'affiche que les paramètres.
+    cible = os.environ.get("OF_SOLDE_CIBLE", "").replace(",", ".").strip()
+    if cible:
+        cible = float(cible)
+        for acc in range(1, 7):
+            for fin in (aujourdhui.isoformat(), f"{an}-12-31", f"{an + 1}-12-31"):
+                try:
+                    rows = of.rapport(130, dict(base, accountingId=acc, endDate=fin))
+                except RuntimeError as ex:
+                    ligne(f"130 accountingId={acc} endDate={fin}", str(ex), "", "")
+                    continue
+                soldes = [nombre(r.get("Credit")) - nombre(r.get("Debit")) for r in rows
+                          if (r.get("Code_comptable") or "").startswith("411")]
+                trouve = any(abs(x - cible) < 0.01 for x in soldes)
+                ligne(f"130 accountingId={acc} endDate={fin}", f"{len(rows)} lignes, 411 : {euros(sum(soldes), 2)}",
+                      "SOLDE CIBLE TROUVÉ" if trouve else "non", "")
+        for acc in range(1, 7):
+            try:
+                rows = of.rapport(144, dict(base, accountingId=acc))
+                pil = next((nombre(r.get("Solde")) for r in rows if "Pilote" in (r.get("Type de compte") or "")), None)
+                ligne(f"144 accountingId={acc}", euros(pil, 2) if pil is not None else "—", "", "")
+            except RuntimeError as ex:
+                ligne(f"144 accountingId={acc}", str(ex), "", "")
+
     texte = "\n".join(["# Contrôle des données OpenFlyers", "", "| Indicateur | Tableau de bord | Référence OpenFlyers | Note |", "|---|---|---|---|"] + L)
     resume = os.environ.get("GITHUB_STEP_SUMMARY")
     if resume:

@@ -16,6 +16,10 @@ on:
         description: "depot = mettre à jour le tableau ; controle = comparer nos chiffres aux totaux OpenFlyers (rien n'est déposé)"
         required: false
         default: depot
+      solde_cible:
+        description: "Contrôle seulement : un solde de compte pilote connu (ex. -2382,67), pour trouver les bons paramètres"
+        required: false
+        default: ""
   # Et après chaque modification de l'analyse arrivée sur main.
   push:
     branches: [main]
@@ -45,6 +49,7 @@ jobs:
       - name: Lire OpenFlyers, analyser, déposer
         env:
           OF_PLATEFORME: aeroclub-saumur
+          OF_SOLDE_CIBLE: ${{ inputs.solde_cible }}
           OF_CLIENT_ID: ${{ secrets.OF_CLIENT_ID }}
           OF_CLIENT_SECRET: ${{ secrets.OF_CLIENT_SECRET }}
           OF_AUTH_CERT: ${{ secrets.OF_AUTH_CERT }}
