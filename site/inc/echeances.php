@@ -2,9 +2,10 @@
 declare(strict_types=1);
 
 /* ==================================================================
-   Échéances des licences et des visites médicales.
+   Échéances des validités SEP et des visites médicales.
 
-   Source : les dates « Validité licence » et « Validité visite médicale »
+   Source : les dates « Validité SEP » (la licence elle-même n'a pas de
+   validité, seule la qualification SEP en a une) et « Validité visite médicale »
    du dernier dossier d'inscription (hors brouillon) de chaque membre actif.
    - échéances proches (30 jours), documents expirés, fiches sans date ;
    - rappels automatiques aux adhérents (30 puis 7 jours avant) ;
@@ -19,10 +20,11 @@ require_once __DIR__ . '/mail.php';
 const ECHEANCES_RECAP_EMAIL = 'secretaire-general@saumurairclub.fr';
 /** Fenêtre d'alerte, en jours. */
 const ECHEANCES_JOURS = 30;
-/** Options de cotisation « pilote » : licence et visite médicale attendues. */
+/** Options de cotisation « pilote » : SEP et visite médicale attendues. */
 const ECHEANCES_OPTIONS_PILOTE = ['opt1', 'opt2', 'opt3', 'opt9'];
 
-const ECHEANCES_DOCS = ['licence' => 'Licence', 'medicale' => 'Certificat médical'];
+/** La clé « licence » désigne la qualification SEP (clé conservée : elle est enregistrée dans rappels_echeance). */
+const ECHEANCES_DOCS = ['licence' => 'SEP', 'medicale' => 'Certificat médical'];
 
 /** Nombre de jours entre aujourd'hui et une date AAAA-MM-JJ (négatif si dépassée). */
 function echeance_jours(string $date): int
@@ -39,7 +41,7 @@ function echeance_jours(string $date): int
  */
 function echeances_calculer(): array
 {
-    $sql = "SELECT i.id AS ins_id, i.membre_id, i.annee, i.option_cotisation, i.validite_licence, i.validite_visite_medicale,
+    $sql = "SELECT i.id AS ins_id, i.membre_id, i.annee, i.option_cotisation, i.validite_sep, i.validite_visite_medicale,
                    m.email AS m_email, m.prenom AS m_prenom, m.nom AS m_nom
               FROM inscriptions i
               JOIN membres m ON m.id = i.membre_id AND m.actif = 1
@@ -56,7 +58,8 @@ function echeances_calculer(): array
             'nom' => (string) $r['m_nom'], 'prenom' => (string) $r['m_prenom'], 'email' => (string) $r['m_email'],
         ];
         $pilote = in_array((string) $r['option_cotisation'], ECHEANCES_OPTIONS_PILOTE, true);
-        foreach (['licence' => 'validite_licence', 'medicale' => 'validite_visite_medicale'] as $doc => $col) {
+        // clé interne « licence » = qualification SEP
+        foreach (['licence' => 'validite_sep', 'medicale' => 'validite_visite_medicale'] as $doc => $col) {
             $date = (string) ($r[$col] ?? '');
             if ($date === '' || $date === '0000-00-00') {
                 if ($pilote) $out['sans_date'][] = $base + ['doc' => $doc, 'date' => '', 'jours' => 0];
@@ -94,8 +97,7 @@ function echeance_date_fr(string $date): string
 /** Rappel envoyé à l'adhérent. */
 function email_rappel_echeance(array $l): bool
 {
-    $doc = $l['doc'] === 'licence' ? 'licence' : 'certificat médical';
-    $article = $l['doc'] === 'licence' ? 'votre licence' : 'votre certificat médical';
+    $article = $l['doc'] === 'licence' ? 'votre qualification SEP' : 'votre certificat médical';
     $quand = echeance_libelle((int) $l['jours'], $l['doc']);
     $date = echeance_date_fr($l['date']);
     $bonjour = $l['prenom'] !== '' ? 'Bonjour ' . $l['prenom'] . ',' : 'Bonjour,';
@@ -129,8 +131,8 @@ function echeances_recap_envoyer(array $liste, bool $reel = true): ?bool
     };
     $h2 = 'margin:18px 0 6px;font-size:15px;color:#14294D;';
     $lien = 'https://aeroclub-saumur.fr/admin/';
-    $html = '<p style="margin:0 0 6px;font-size:15px;line-height:1.6;">Bonjour,<br>voici le point du lundi sur les licences et les certificats médicaux.</p>';
-    $texte = "Bonjour,\nvoici le point du lundi sur les licences et les certificats médicaux.\n";
+    $html = '<p style="margin:0 0 6px;font-size:15px;line-height:1.6;">Bonjour,<br>voici le point du lundi sur les validités SEP et les certificats médicaux.</p>';
+    $texte = "Bonjour,\nvoici le point du lundi sur les validités SEP et les certificats médicaux.\n";
     if ($liste['bientot']) {
         $html .= '<h3 style="' . $h2 . '">À renouveler dans les ' . ECHEANCES_JOURS . ' jours (' . count($liste['bientot']) . ')</h3>' . $tab($liste['bientot']);
         $texte .= "\nÀ renouveler dans les " . ECHEANCES_JOURS . " jours (" . count($liste['bientot']) . ") :\n";
@@ -144,10 +146,10 @@ function echeances_recap_envoyer(array $liste, bool $reel = true): ?bool
     if ($liste['sans_date']) {
         $par = [];
         foreach ($liste['sans_date'] as $l) $par[$l['membre_id']]['nom'] = $l['prenom'] . ' ' . $l['nom'];
-        foreach ($liste['sans_date'] as $l) $par[$l['membre_id']]['docs'][] = $l['doc'] === 'licence' ? 'licence' : 'visite médicale';
+        foreach ($liste['sans_date'] as $l) $par[$l['membre_id']]['docs'][] = $l['doc'] === 'licence' ? 'SEP' : 'visite médicale';
         $noms = [];
         foreach ($par as $p) $noms[] = '<strong>' . e($p['nom']) . '</strong> (' . e(implode(' et ', $p['docs'])) . ')';
-        $html .= '<h3 style="' . $h2 . '">Fiches sans date (' . count($par) . ')</h3><p style="margin:0 0 6px;font-size:14px;line-height:1.6;">Ces adhérents n’ont pas de date de licence ou de visite médicale sur leur fiche, ils ne peuvent donc pas être suivis : ' . implode(', ', $noms) . '.</p>';
+        $html .= '<h3 style="' . $h2 . '">Fiches sans date (' . count($par) . ')</h3><p style="margin:0 0 6px;font-size:14px;line-height:1.6;">Ces adhérents n’ont pas de date de SEP ou de visite médicale sur leur fiche, ils ne peuvent donc pas être suivis : ' . implode(', ', $noms) . '.</p>';
         $texte .= "\nFiches sans date (" . count($par) . ") :\n";
         foreach ($par as $p) $texte .= '- ' . $p['nom'] . ' (' . implode(' et ', $p['docs']) . ")\n";
     }
@@ -156,5 +158,5 @@ function echeances_recap_envoyer(array $liste, bool $reel = true): ?bool
         . '<p style="margin:0;font-size:13px;line-height:1.6;color:#78859A;">Cet e-mail part chaque lundi matin, seulement s’il y a au moins une ligne à traiter.</p>';
     $texte .= "\nTableau de bord : {$lien}\n";
     if (!$reel) return true;
-    return envoyer_email_html_pj(ECHEANCES_RECAP_EMAIL, 'Licences et certificats : le point du lundi', email_gabarit('Licences et certificats : le point du lundi', $html), $texte);
+    return envoyer_email_html_pj(ECHEANCES_RECAP_EMAIL, 'SEP et certificats médicaux : le point du lundi', email_gabarit('SEP et certificats médicaux : le point du lundi', $html), $texte);
 }

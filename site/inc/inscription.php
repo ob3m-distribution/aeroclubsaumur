@@ -287,7 +287,7 @@ function inscription_resume_cotisation(array $ins): string
 function demande_etapes_requises(array $d): array
 {
     $requises = ['rencontre', 'cotisation'];
-    if (!empty($d['licence_fichier']) || !empty($d['validite_licence']) || !empty($d['lapl_num']) || !empty($d['ppl_num'])) {
+    if (!empty($d['licence_fichier']) || !empty($d['validite_sep']) || !empty($d['lapl_num']) || !empty($d['ppl_num'])) {
         $requises[] = 'licence';
     }
     if (!empty($d['visite_medicale_fichier']) || !empty($d['validite_visite_medicale'])) {

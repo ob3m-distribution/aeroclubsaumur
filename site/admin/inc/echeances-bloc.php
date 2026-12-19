@@ -13,14 +13,14 @@ $peutRelancer = peut('membres.relancer');
 $sansDate = [];
 foreach ($ech['sans_date'] as $l) {
     $sansDate[$l['membre_id']]['l'] = $l;
-    $sansDate[$l['membre_id']]['docs'][] = $l['doc'] === 'licence' ? 'licence' : 'visite médicale';
+    $sansDate[$l['membre_id']]['docs'][] = $l['doc'] === 'licence' ? 'SEP' : 'visite médicale';
 }
 $lignes = array_merge($ech['expires'], $ech['bientot']);
 ?>
 <div class="bloc">
-  <div class="bloc__titre"><h2>Licences et certificats à renouveler</h2></div>
+  <div class="bloc__titre"><h2>SEP et certificats médicaux à renouveler</h2></div>
   <p class="aide" style="margin:0 0 .6rem">
-    Adhérents dont la licence ou le certificat médical expire dans les <?= ECHEANCES_JOURS ?> prochains jours, ou a déjà expiré.
+    Adhérents dont la validité SEP ou le certificat médical expire dans les <?= ECHEANCES_JOURS ?> prochains jours, ou a déjà expiré.
     Ils reçoivent un rappel automatique 30 puis 7 jours avant l’échéance.
   </p>
   <?php if (!$lignes): ?>
@@ -65,7 +65,7 @@ $lignes = array_merge($ech['expires'], $ech['bientot']);
 
   <?php if ($sansDate): ?>
     <details style="margin-top:1rem">
-      <summary style="cursor:pointer;font-weight:500">Fiches sans date de licence ou de visite médicale (<?= count($sansDate) ?>)</summary>
+      <summary style="cursor:pointer;font-weight:500">Fiches sans date de validité SEP ou de visite médicale (<?= count($sansDate) ?>)</summary>
       <p class="aide" style="margin:.6rem 0">Ces adhérents « pilotes » ne peuvent pas être suivis tant que la date n’est pas renseignée sur leur fiche.</p>
       <ul style="margin:0;padding-left:1.1rem;display:grid;gap:.35rem">
         <?php foreach ($sansDate as $s): ?>

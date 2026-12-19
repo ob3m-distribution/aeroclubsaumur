@@ -418,7 +418,7 @@ $ajour = static function (?string $date) use ($fin): string {
               <span class="etat etat--<?= e($st[1]) ?>"><?= e($st[0]) ?></span>
             </td>
             <td style="font-size:.8rem">
-              <?= $ajour($l['validite_licence']) ?><?= $majDoc((int) $l['membre_id'], 'licence') ?>
+              <span class="muet">SEP</span> <?= $ajour($l['validite_sep']) ?><?= $majDoc((int) $l['membre_id'], 'licence') ?>
               <?php if ($l['licence_fichier']): ?>
                 <br><a href="/admin/doc-inscription.php?i=<?= (int) $l['id'] ?>&t=licence" target="_blank" rel="noopener">Voir le fichier</a>
               <?php endif; ?>
