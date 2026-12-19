@@ -37,6 +37,11 @@ PARAMETRES = {
     "month": AUJOURDHUI.month,
     "numberMonth": 12,
     "accountingId": 1,
+    # Paramètres demandés par d'autres rapports (refusés en HTTP 400 sans eux).
+    # profileId : masque de bits des profils, 65535 = tous les profils.
+    "profileId": 65535,
+    "validityTypeId": 1, "oneValidityTypeId": 1, "accountId": 1, "resourceId": 3, "personId": 1,
+    "rightPlacePersonId": 1, "activityTypeId": 1, "icao": "LFOD", "occupiedSeat": 0, "age": 25, "paymentType": 1,
 }
 
 # Colonnes dont les valeurs ne désignent personne : affichables en clair.
