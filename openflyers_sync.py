@@ -31,6 +31,10 @@ import unicodedata
 from zoneinfo import ZoneInfo
 
 FICHIER = "tableau.html"
+# Rapports personnalisés créés par le club dans OpenFlyers (numéros fournis par le club,
+# variables GitHub OF_RAPPORT_SOLDES / OF_RAPPORT_RESERVATIONS). 0 = pas encore créé.
+RAPPORT_SOLDES = int(os.environ.get("OF_RAPPORT_SOLDES") or 0)
+RAPPORT_RESERVATIONS = int(os.environ.get("OF_RAPPORT_RESERVATIONS") or 0)
 DOSSIER_DISTANT = "donnees-openflyers"
 BASE_TERRAIN = "LFOD"
 MOIS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
@@ -72,6 +76,13 @@ def collecter(aujourdhui):
             print(f"  {cle} : {e}")
             d[cle] = []
         print(f"  {cle} (rapport {num}) : {len(d[cle])} lignes")
+    for cle, num in (("soldes_pilotes", RAPPORT_SOLDES), ("reservations_futures", RAPPORT_RESERVATIONS)):
+        if num:
+            try:
+                d[cle] = of.rapport(num, base, personnalise=True)
+                print(f"  {cle} (rapport personnalisé {num}) : {len(d[cle])} lignes")
+            except RuntimeError as ex:
+                print(f"  {cle} (rapport personnalisé {num}) : {ex}")
     # Rien de secret ni d'inutile ne quitte cette fonction.
     for m in d["membres"]:
         for c in ("Clé secrète utilisateur Carnet.aero", "Identifiant de l'agenda google", "Login",
@@ -88,7 +99,7 @@ def collecter(aujourdhui):
 
 def date_fr(v):
     v = (v or "").strip()
-    for f in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
+    for f in ("%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
             return dt.datetime.strptime(v.split(".")[0], f)
         except ValueError:
@@ -393,7 +404,13 @@ def analyser(d, aujourdhui):
 
     # ---- Finances ----------------------------------------------------
     pilotes_cpt = []
-    for r in d.get("comptes", []):
+    # Source fiable : rapport personnalisé « soldes pilotes » (fonction sumAccountEntry d'OpenFlyers,
+    # identique à l'écran Utilisateurs). Le rapport 130 ne l'est pas : il part du dernier arrêté
+    # comptable et diffère de l'écran Utilisateurs (constaté le 19/12/2026).
+    A["soldes_fiables"] = bool(d.get("soldes_pilotes"))
+    for r in d.get("soldes_pilotes", []):
+        pilotes_cpt.append({"nom": joli_nom(r.get("Nom")), "solde": nombre(r.get("Solde"))})
+    for r in ([] if A["soldes_fiables"] else d.get("comptes_inutilise", [])):
         nom = r.get("Nom") or ""
         # Comptes clients/pilotes = classe 411 (les comptes « Nom (login) » existent aussi en 6xx/7xx).
         # Comptes des pilotes utilisateurs : classe 411 ET un identifiant de connexion « (login) »
@@ -441,6 +458,16 @@ def analyser(d, aujourdhui):
         resa.append({"avion": r.get("Resource name", "").strip(), "debut": d0, "heures": duree_h,
                      "pilote": f'{(r.get("First name") or "").strip()} {(r.get("Last name") or "").strip()}'.strip()})
     A["reservations"] = sorted(resa, key=lambda x: x["debut"])
+    # Rapport personnalisé « réservations à venir » (le 110 ne donne que des réservations passées).
+    futures = []
+    for r in d.get("reservations_futures", []):
+        d0, d1 = date_fr(r.get("Debut")), date_fr(r.get("Fin"))
+        if not d0:
+            continue
+        futures.append({"avion": (r.get("Ressource") or "").strip(), "debut": d0, "fin": d1,
+                        "minutes": nombre(r.get("Duree minutes")), "gauche": joli_nom(r.get("Place gauche")),
+                        "droite": joli_nom(r.get("Place droite")), "types": (r.get("Type activite") or "").strip()})
+    A["reservations_futures"] = sorted(futures, key=lambda x: x["debut"])
     horizon = [aujourdhui + dt.timedelta(days=i) for i in range(14)]
     occ = {}
     for av in avions:
@@ -811,7 +838,9 @@ def rendre(A, genere_le):
          kpi("Projection fin d’année", hh(H["projection"]), f'{an-1} : {hh(H["n1"])} · {an-2} : {hh(H["n2"])}', "", "", (H["projection"] / H["n1"] - 1) if H["n1"] else None),
          kpi("Vols", fr(H["vols_n"]), f'{fr(H["vols_n1_adate"])} à la même date en {an-1}', "", "", (H["vols_n"] / H["vols_n1_adate"] - 1) if H["vols_n1_adate"] else None),
          kpi("Pilotes actifs", fr(A["pilotes_actifs"]), f'{fr(A["pilotes_actifs_n1"])} à la même date en {an-1}', "", "", (A["pilotes_actifs"] / A["pilotes_actifs_n1"] - 1) if A["pilotes_actifs_n1"] else None),
-         kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] > 0 else ""),
+         (kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] > 0 else "")
+          if A["soldes_fiables"] else
+          kpi("Solde des comptes pilotes", euros(next((v for n, v in A["soldes_types"] if "Pilote" in n), 0)), "total OpenFlyers, tous pilotes")),
          kpi("Validités à surveiller", fr(len(A["alertes_validites"])), f'dont {len(alertes_ko)} expirées (pilotes actifs)', "ko" if alertes_ko else "")]
     tend = A["tendance_h_mois"]
     points = [
@@ -937,13 +966,15 @@ def rendre(A, genere_le):
     mois_rec = [sum(v[m] for _, v in A["recettes"]) for m in range(12)]
     contenu = (
         '<div class="tb-kpis">' +
-        kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] else "") +
-        kpi("Avances des pilotes", euros(A["avances"]), "soldes positifs, déjà encaissés") +
+        ((kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] else "") +
+          kpi("Avances des pilotes", euros(A["avances"]), "soldes positifs, déjà encaissés"))
+         if A["soldes_fiables"] else
+         kpi("Solde des comptes pilotes", euros(total_144 or 0, 2), "total OpenFlyers, tous pilotes")) +
         kpi(f"Produits {an}", euros(rec_tot), "comptes de produits, toutes catégories") +
         kpi("Recette vol par heure", euros(rec_vol / (H["n"] / 60)) if H["n"] else "—", "produits des vols ÷ heures de vol") + "</div>" +
         retenir([
             f'Les 5 plus gros débiteurs cumulent <b>{euros(-sum(c["solde"] for c in A["debiteurs"][:5]))}</b>, soit {pct(-sum(c["solde"] for c in A["debiteurs"][:5]) / A["du"], False)} du total dû.' if A["du"] else "",
-            ecart_txt,
+            "" if A["soldes_fiables"] else "Les soldes pilote par pilote ne sont pas encore affichés : le rapport comptable d’OpenFlyers utilisé jusqu’ici ne correspondait pas à l’écran Utilisateurs. Ils reviendront avec le rapport personnalisé « soldes pilotes ».",
             f'Premier moyen de paiement : <b>{e(A["encaissements"][0][0])}</b> ({pct(A["encaissements"][0][1] / (sum(x[1] for x in A["encaissements"]) or 1), False)} des encaissements).' if A["encaissements"] else "",
         ]) +
         '<h3 class="tb-h3">Produits par mois</h3>' +
@@ -953,12 +984,28 @@ def rendre(A, genere_le):
                    _court(rec_tot) + " €", "produits", lambda v: euros(v)) +
         '</div><div><h3 class="tb-h3">Encaissements par moyen de paiement</h3>' +
         barres_h([(n, t, "") for n, t, _ in A["encaissements"]], lambda v: euros(v), COULEURS["n1"]) + "</div></div>" +
-        '<h3 class="tb-h3">Comptes pilotes négatifs</h3>' + (table(["Pilote", "Solde"], deb, ["", "num"]) if deb else '<p class="tb-vide">Aucun.</p>') +
+        (('<h3 class="tb-h3">Comptes pilotes négatifs</h3>' + (table(["Pilote", "Solde"], deb, ["", "num"]) if deb else '<p class="tb-vide">Aucun.</p>')) if A["soldes_fiables"] else "") +
         ('<h3 class="tb-h3">Soldes par type de compte</h3>' + table(["Type de compte", "Solde"], [[e(n), euros(v, 2)] for n, v in A["soldes_types"]], ["", "num"]) if A["soldes_types"] else ""))
     sections.append(("finances", "Finances", contenu))
 
-    # Planning : retiré le 19/12/2026, le rapport 110 ne renvoie que des réservations passées.
-    # Les réservations à venir demanderont un rapport personnalisé (SQL) dans OpenFlyers.
+    # ---------------- Planning (rapport personnalisé « réservations à venir ») ----------------
+    rf = A["reservations_futures"]
+    if rf:
+        occ = collections.Counter()
+        for r in rf:
+            occ[r["avion"]] += min(r["minutes"], 10 * 60) / 60
+        lignes = [[JOURS[r["debut"].weekday()] + " " + r["debut"].strftime("%d/%m"), r["debut"].strftime("%H:%M"),
+                   (r["fin"].strftime("%H:%M") if r["fin"] else "—"), f'<b>{e(r["avion"])}</b>', e(r["gauche"]), e(r["droite"]) or "—", e(r["types"])]
+                  for r in rf[:80]]
+        contenu = (
+            '<div class="tb-kpis">' + kpi("Réservations à venir", fr(len(rf)), "30 prochains jours") +
+            kpi("Heures réservées", hh(sum(r["minutes"] for r in rf)), "30 prochains jours") + "</div>" +
+            '<h3 class="tb-h3">Taux de réservation par avion, 30 prochains jours</h3>' +
+            barres_h([(a, o / (30 * 10), f"{fr(o)} h réservées") for a, o in occ.most_common()], lambda v: pct(v, False), COULEURS["or"], 1) +
+            '<p class="tb-note">Heures réservées rapportées à 10 h de vol possibles par jour (ordre de grandeur).</p>' +
+            '<h3 class="tb-h3">Réservations</h3>' +
+            table(["Jour", "Début", "Fin", "Avion", "Pilote", "Instructeur", "Type"], lignes, ["", "num", "num", "", "", "", ""]))
+        sections.append(("planning", "Planning", contenu))
 
     # ---------------- Membres et terrains ----------------
     ages = A["ages"]

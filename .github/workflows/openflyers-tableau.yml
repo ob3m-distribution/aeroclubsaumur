@@ -50,6 +50,9 @@ jobs:
         env:
           OF_PLATEFORME: aeroclub-saumur
           OF_SOLDE_CIBLE: ${{ inputs.solde_cible }}
+          # Numéros des rapports personnalisés créés dans OpenFlyers (vides tant qu'ils n'existent pas).
+          OF_RAPPORT_SOLDES: ${{ vars.OF_RAPPORT_SOLDES }}
+          OF_RAPPORT_RESERVATIONS: ${{ vars.OF_RAPPORT_RESERVATIONS }}
           OF_CLIENT_ID: ${{ secrets.OF_CLIENT_ID }}
           OF_CLIENT_SECRET: ${{ secrets.OF_CLIENT_SECRET }}
           OF_AUTH_CERT: ${{ secrets.OF_AUTH_CERT }}
