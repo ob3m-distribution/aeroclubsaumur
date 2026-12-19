@@ -68,6 +68,11 @@ def inventorier(of, personnalise, numeros):
     trouves, refus = [], {}
     for n in numeros:
         r = of.brut(n, PARAMETRES, personnalise)
+        if r.status_code == 401:
+            # Constaté le 19/12/2026 : après certaines requêtes refusées, OpenFlyers
+            # invalide le jeton. On en redemande un et on réessaie une fois.
+            of.obtenir_jeton()
+            r = of.brut(n, PARAMETRES, personnalise)
         if r.status_code != 200:
             refus.setdefault(r.status_code, []).append(n)
             continue
