@@ -1075,6 +1075,102 @@ def deposer(contenu):
         t.close()
 
 
+# ---------------------------------------------------------------------------
+#  Contrôle : nos chiffres face aux totaux calculés par OpenFlyers
+#  (totaux seulement, aucun nom ni montant individuel n'est affiché)
+# ---------------------------------------------------------------------------
+
+
+def controler(aujourdhui):
+    from openflyers_api import OpenFlyers
+    of = OpenFlyers()
+    an = aujourdhui.year
+    base = {"year": an, "startDate": f"{an}-01-01", "endDate": aujourdhui.isoformat(),
+            "date": aujourdhui.isoformat(), "month": aujourdhui.month, "numberMonth": 12, "accountingId": 1}
+    d = collecter(aujourdhui)
+    A = analyser(d, aujourdhui)
+    ref = {}
+    for cle, num in [("h_mois", 49), ("h_annees", 56), ("h_avion", 108), ("h_avion2", 21), ("h_pilote", 50),
+                     ("mvt", 121), ("emails", 156), ("echeances", 152)]:
+        try:
+            ref[cle] = of.rapport(num, base)
+        except RuntimeError as ex:
+            ref[cle] = []
+            print(f"  réf {cle} : {ex}")
+    L = []
+
+    def ligne(lib, nous, eux, note=""):
+        L.append(f"| {lib} | {nous} | {eux} | {note} |")
+
+    H = A["heures"]
+    ligne(f"Heures {an} (rapport 95)", h(H["n"]), h(sum(minutes(r.get('Total')) for r in ref["h_mois"])), "réf : rapport 49 heures par mois")
+    for r in ref["h_annees"]:
+        if (r.get("TYPE") or "").strip() == "Monthly":
+            a = int(nombre(r.get("YEAR")))
+            nous = {an: H["n"], an - 1: H["n1"], an - 2: H["n2"]}.get(a)
+            hist = A["historique"].get(a)
+            ligne(f"Heures {a}", (h(nous) if nous is not None else "—") + f" · rapport 62 : {h(hist) if hist else '—'}",
+                  h(minutes(r.get("Total"))), "réf : rapport 56")
+    for f_ in A["flotte"]:
+        r = next((x for x in ref["h_avion"] if (x.get("Nom de la ressource") or "").strip() == f_["avion"]), None)
+        r2 = next((x for x in ref["h_avion2"] if (x.get("Immat") or "").strip() == f_["avion"]), None)
+        ligne(f"Heures {f_['avion']}", h(f_["min"]), f"{(r or {}).get('Totaux', '—')} · {(r2 or {}).get('Total', '—')}", "réf : rapports 108 · 21")
+    pers = {cle_nom(x.get("Person")) for x in ref["h_pilote"]}
+    ligne("Pilotes ayant volé (place gauche)", fr(A["pilotes_actifs"]), fr(len(pers)), "réf : rapport 50 (personnes distinctes)")
+    tot50 = sum(minutes(x.get("Total")) for x in ref["h_pilote"])
+    ligne("Heures par pilote, total", "—", h(tot50), "rapport 50 (compte chaque personne à bord ?)")
+    pil = next((v for n, v in A["soldes_types"] if "Pilote" in n), None)
+    somme = sum(c["solde"] for c in A["comptes_pilotes"])
+    ligne("Solde comptes pilotes", euros(somme, 2) + f" ({len(A['comptes_pilotes'])} comptes)", euros(pil, 2) if pil is not None else "—", "réf : rapport 144")
+    ligne("Dû / avances", f"{euros(A['du'])} / {euros(A['avances'])}", "—", "")
+    ligne("Membres (rapport 106, ID distincts)", fr(A["membres_total"]), f"{len(ref['emails'])} e-mails (rapport 156)", "")
+    ligne("Cotisation à jour", fr(A["cotisants"]), "—", "")
+    ligne("Échéances de validité (rapport 152)", fr(len(A["alertes_validites"])) + " alertes ≤ 60 j", fr(len(ref["echeances"])) + " lignes", "")
+    mv = ref["mvt"][0] if ref["mvt"] else {}
+    ligne("Atterrissages à Saumur", fr(A["atterrissages_base"]), str(list(mv.values())[:1]), "réf : rapport 121")
+
+    # Contrôles internes du rapport 95
+    vn = vols(d["vols_n"])
+    nuls = sum(1 for v in vn if v["min"] <= 0)
+    hors = sum(1 for v in vn if v["date"].year != an)
+    doublons = len(vn) - len({(v["date"], v["avion"]) for v in vn})
+    longs = sum(1 for v in vn if v["min"] > 8 * 60)
+    ligne("Vols 95 : durée nulle / hors année / doublons / > 8 h", f"{nuls} / {hors} / {doublons} / {longs}", "—", "")
+    dc_sans = sum(1 for v in vn if v["dc"] and not v["droite"])
+    ligne("Vols DC sans place droite", fr(dc_sans), "—", "")
+    # Activités 62 : validées ou non, par année
+    par_an = collections.Counter()
+    nonval = collections.Counter()
+    for r in d["activites"]:
+        dd = date_fr(r.get("start_date"))
+        if dd:
+            par_an[dd.year] += 1
+            if (r.get("validated") or "").strip() == "0":
+                nonval[dd.year] += 1
+    ligne("Activités 62 non validées par année", ", ".join(f"{a}:{n}" for a, n in sorted(nonval.items())) or "0", "", "")
+    # Réservations
+    rs = [(date_fr(r.get("Start date")), nombre(r.get("booking duration"))) for r in d["reservations"]]
+    rs = [x for x in rs if x[0]]
+    if rs:
+        ligne("Réservations 110 : période", f"{min(x[0] for x in rs):%d/%m/%Y} → {max(x[0] for x in rs):%d/%m/%Y}",
+              f"durées : min {min(x[1] for x in rs)} · méd {statistics.median([x[1] for x in rs])} · max {max(x[1] for x in rs)}", "unité ?")
+    # Comptes 130 : formes des codes comptables des comptes « pilotes »
+    codes = collections.Counter((r.get("Code_comptable") or "")[:3] for r in d["comptes"] if re.search(r"\(.+\)", r.get("Nom") or ""))
+    ligne("Codes comptables des comptes « Nom (login) »", ", ".join(f"{c}…×{n}" for c, n in codes.most_common(6)), "", "")
+    codes_tous = collections.Counter((r.get("Code_comptable") or "")[:3] for r in d["comptes"])
+    ligne("Codes comptables, tous comptes", ", ".join(f"{c}…×{n}" for c, n in codes_tous.most_common(10)), "", "")
+    # Recettes 131 : total
+    ligne("Produits 131, total", euros(sum(sum(v) for _, v in A["recettes"])), "", f"{len(A['recettes'])} comptes non nuls")
+    ligne("Encaissements 132, total", euros(sum(x[1] for x in A["encaissements"])), "", "")
+
+    texte = "\n".join(["# Contrôle des données OpenFlyers", "", "| Indicateur | Tableau de bord | Référence OpenFlyers | Note |", "|---|---|---|---|"] + L)
+    resume = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resume:
+        with open(resume, "a", encoding="utf-8") as f:
+            f.write(texte)
+    print(texte)
+
+
 def main():
     paris = ZoneInfo("Europe/Paris")
     maintenant = dt.datetime.now(paris)
@@ -1088,6 +1184,9 @@ def main():
         with open(FICHIER, "w", encoding="utf-8") as f:
             f.write(rendre(A, maintenant))
         print(f"écrit : {FICHIER}")
+        return
+    if "--controle" in sys.argv:
+        controler(aujourdhui)
         return
     print("Lecture de l'API OpenFlyers")
     donnees = collecter(aujourdhui)
