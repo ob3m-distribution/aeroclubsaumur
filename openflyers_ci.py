@@ -37,6 +37,11 @@ PARAMETRES = {
     "month": AUJOURDHUI.month,
     "numberMonth": 12,
     "accountingId": 1,
+    # Paramètres demandés par d'autres rapports (refusés en HTTP 400 sans eux).
+    # profileId : masque de bits des profils, 65535 = tous les profils.
+    "profileId": 65535,
+    "validityTypeId": 1, "oneValidityTypeId": 1, "accountId": 1, "resourceId": 3, "personId": 1,
+    "rightPlacePersonId": 1, "activityTypeId": 1, "icao": "LFOD", "occupiedSeat": 0, "age": 25, "paymentType": 1,
 }
 
 # Colonnes dont les valeurs ne désignent personne : affichables en clair.
@@ -63,6 +68,11 @@ def inventorier(of, personnalise, numeros):
     trouves, refus = [], {}
     for n in numeros:
         r = of.brut(n, PARAMETRES, personnalise)
+        if r.status_code == 401:
+            # Constaté le 19/12/2026 : après certaines requêtes refusées, OpenFlyers
+            # invalide le jeton. On en redemande un et on réessaie une fois.
+            of.obtenir_jeton()
+            r = of.brut(n, PARAMETRES, personnalise)
         if r.status_code != 200:
             refus.setdefault(r.status_code, []).append(n)
             continue
