@@ -921,6 +921,13 @@ def rendre(A, genere_le):
 
     # ---------------- Finances ----------------
     rec_tot = sum(sum(v) for _, v in A["recettes"])
+    # Deux rapports OpenFlyers donnent le solde global des pilotes : 130 (compte par compte) et 144 (par type).
+    somme_130 = sum(c["solde"] for c in A["comptes_pilotes"])
+    total_144 = next((v for n, v in A["soldes_types"] if "Pilote" in n), None)
+    ecart_txt = (f'Solde global des comptes pilotes : <b>{euros(somme_130, 2)}</b> d’après le détail compte par compte, '
+                 f'mais <b>{euros(total_144, 2)}</b> d’après le récapitulatif par type de compte d’OpenFlyers. '
+                 f'L’écart de {euros(abs(somme_130 - total_144), 2)} vient d’OpenFlyers (écritures non validées ?) : à vérifier par le trésorier.'
+                 if total_144 is not None and abs(somme_130 - total_144) > 1 else "")
     # Produits liés au vol seulement (heures, instruction, découverte, baptêmes, packs), hors cotisations, bar, boutique…
     rec_vol = sum(sum(v) for n, v in A["recettes"] if re.search(r"VOL|BAPTEME|DECOUVERTE|PACKS FORMATION", n.upper()))
     deb = [[e(c["nom"]), f'<span class="tb-neg">{euros(c["solde"], 2)}</span>'] for c in A["debiteurs"][:15]]
@@ -936,6 +943,7 @@ def rendre(A, genere_le):
         kpi("Recette vol par heure", euros(rec_vol / (H["n"] / 60)) if H["n"] else "—", "produits des vols ÷ heures de vol") + "</div>" +
         retenir([
             f'Les 5 plus gros débiteurs cumulent <b>{euros(-sum(c["solde"] for c in A["debiteurs"][:5]))}</b>, soit {pct(-sum(c["solde"] for c in A["debiteurs"][:5]) / A["du"], False)} du total dû.' if A["du"] else "",
+            ecart_txt,
             f'Premier moyen de paiement : <b>{e(A["encaissements"][0][0])}</b> ({pct(A["encaissements"][0][1] / (sum(x[1] for x in A["encaissements"]) or 1), False)} des encaissements).' if A["encaissements"] else "",
         ]) +
         '<h3 class="tb-h3">Produits par mois</h3>' +
