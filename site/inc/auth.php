@@ -268,7 +268,9 @@ function tenter_connexion(string $email, string $motDePasse): array
     }
 
     if ((int) $m['actif'] !== 1) {
-        return [null, 'Ce compte est désactivé. Contactez un administrateur.'];
+        return [null, compte_en_attente_activation($m)
+            ? 'Votre compte n’est pas encore activé : cliquez sur « Mot de passe oublié » pour recevoir un lien et choisir votre mot de passe.'
+            : 'Ce compte est désactivé. Contactez un administrateur.'];
     }
 
     if ($m['bloque_jusqua'] !== null && strtotime((string) $m['bloque_jusqua']) > time()) {
@@ -342,6 +344,25 @@ function mot_de_passe_valide(string $mdp): ?string
 }
 
 /* ---------- Réinitialisation / définition du mot de passe ------------ */
+
+/**
+ * Compte créé mais jamais activé : invitation non utilisée (ou expirée).
+ * Un tel compte est inactif, ne s'est jamais connecté et n'a jamais été
+ * suspendu par le bureau (action « membre.desactiver » du journal). Il peut
+ * recevoir un lien « mot de passe oublié », qui l'active ; un compte
+ * suspendu volontairement, non.
+ */
+function compte_en_attente_activation(array $m): bool
+{
+    if ((int) $m['actif'] === 1 || !empty($m['derniere_connexion'])) return false;
+    try {
+        $s = db()->prepare("SELECT 1 FROM journal WHERE action = 'membre.desactiver' AND cible = ? LIMIT 1");
+        $s->execute(['membre#' . (int) $m['id']]);
+        return !$s->fetchColumn();
+    } catch (Throwable $e) {
+        return false;   // dans le doute, on ne débloque rien
+    }
+}
 
 /**
  * Crée un jeton de réinitialisation pour un membre et le retourne (brut).

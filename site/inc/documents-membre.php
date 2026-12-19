@@ -59,3 +59,101 @@ function membre_docs_derniers(): array
     }
     return $out;
 }
+
+/**
+ * Documents personnels d'un membre, pour sa rubrique « Mes documents déposés » :
+ * pièces jointes à ses dossiers d'inscription et mises à jour déposées depuis
+ * l'espace adhérents. Plus récents d'abord. Chaque entrée :
+ * ['libelle', 'validite' (AAAA-MM-JJ|null), 'depose' (AAAA-MM-JJ|null), 'ext', 'lien'].
+ */
+function membre_docs_personnels(int $membreId): array
+{
+    $out = [];
+    try {
+        $s = db()->prepare('SELECT id, type, fichier, validite, cree_le FROM membre_documents WHERE membre_id = ?');
+        $s->execute([$membreId]);
+        foreach ($s as $r) {
+            $out[] = [
+                'libelle'  => MEMBRE_DOCS_TYPES[$r['type']] ?? 'Document',
+                'validite' => $r['validite'] ?: null,
+                'depose'   => $r['cree_le'] ? substr((string) $r['cree_le'], 0, 10) : null,
+                'ext'      => strtolower(pathinfo((string) $r['fichier'], PATHINFO_EXTENSION)),
+                'lien'     => '/mon-document.php?m=' . (int) $r['id'],
+            ];
+        }
+    } catch (Throwable $e) {
+        // Table pas encore créée (migration en attente).
+    }
+
+    $s = db()->prepare('SELECT id, annee, licence_fichier, visite_medicale_fichier, validite_licence,
+                               validite_visite_medicale, cree_le
+                          FROM inscriptions WHERE membre_id = ?');
+    $s->execute([$membreId]);
+    $ins = $s->fetchAll();
+    foreach ($ins as $r) {
+        foreach (['licence' => ['licence_fichier', 'validite_licence'],
+                  'medicale' => ['visite_medicale_fichier', 'validite_visite_medicale']] as $t => [$col, $val]) {
+            if (empty($r[$col])) continue;
+            $out[] = [
+                'libelle'  => MEMBRE_DOCS_TYPES[$t] . ' (dossier ' . (int) $r['annee'] . ')',
+                'validite' => $r[$val] ?: null,
+                'depose'   => membre_doc_date_fichier((string) $r[$col]) ?? (!empty($r['cree_le']) ? substr((string) $r['cree_le'], 0, 10) : null),
+                'ext'      => strtolower(pathinfo((string) $r[$col], PATHINFO_EXTENSION)),
+                'lien'     => '/mon-document.php?i=' . (int) $r['id'] . '&t=' . $t,
+            ];
+        }
+        try {
+            $d = db()->prepare('SELECT id, nom, fichier, cree_le FROM inscription_documents WHERE inscription_id = ?');
+            $d->execute([(int) $r['id']]);
+            foreach ($d as $x) {
+                $out[] = [
+                    'libelle'  => (string) $x['nom'] . ' (dossier ' . (int) $r['annee'] . ')',
+                    'validite' => null,
+                    'depose'   => $x['cree_le'] ? substr((string) $x['cree_le'], 0, 10) : null,
+                    'ext'      => strtolower(pathinfo((string) $x['fichier'], PATHINFO_EXTENSION)),
+                    'lien'     => '/mon-document.php?d=' . (int) $x['id'],
+                ];
+            }
+        } catch (Throwable $e) {
+            // Table des documents additionnels absente : on s'en passe.
+        }
+    }
+
+    usort($out, static fn(array $a, array $b): int => strcmp((string) $b['depose'], (string) $a['depose']));
+    return $out;
+}
+
+/** Date de dépôt d'un fichier de docs-inscriptions (date de modification), ou null. */
+function membre_doc_date_fichier(string $rel): ?string
+{
+    $chemin = __DIR__ . '/../docs-inscriptions/' . $rel;
+    return (strpos($rel, '..') === false && is_file($chemin)) ? date('Y-m-d', (int) filemtime($chemin)) : null;
+}
+
+/**
+ * Chemin relatif (dans docs-inscriptions) d'un document appartenant au membre,
+ * ou null s'il n'existe pas ou n'est pas à lui. $q : paramètres m | i+t | d.
+ */
+function membre_doc_chemin_proprietaire(int $membreId, array $q): ?string
+{
+    if (($m = (int) ($q['m'] ?? 0)) > 0) {
+        $s = db()->prepare('SELECT fichier FROM membre_documents WHERE id = ? AND membre_id = ?');
+        $s->execute([$m, $membreId]);
+    } elseif (($d = (int) ($q['d'] ?? 0)) > 0) {
+        $s = db()->prepare('SELECT x.fichier FROM inscription_documents x
+                              JOIN inscriptions i ON i.id = x.inscription_id
+                             WHERE x.id = ? AND i.membre_id = ?');
+        $s->execute([$d, $membreId]);
+    } elseif (($i = (int) ($q['i'] ?? 0)) > 0) {
+        $col = ($q['t'] ?? '') === 'medicale' ? 'visite_medicale_fichier' : 'licence_fichier';
+        $s = db()->prepare('SELECT ' . $col . ' FROM inscriptions WHERE id = ? AND membre_id = ?');
+        $s->execute([$i, $membreId]);
+    } else {
+        return null;
+    }
+    $rel = (string) ($s->fetchColumn() ?: '');
+    if ($rel === '' || strpos($rel, '..') !== false || !preg_match('#^(\d+|demandes|photos)/[\w.\-]+$#', $rel)) {
+        return null;
+    }
+    return $rel;
+}

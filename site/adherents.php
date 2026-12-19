@@ -83,6 +83,7 @@ if ($membre && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['form'] 
 }
 $ouvert = static fn(string $f): bool => ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['form'] ?? '') === $f;
 $ficheCoord = $membre ? membre_fiche_recente((int) $membre['id']) : null;
+$mesDocs = $membre ? membre_docs_personnels((int) $membre['id']) : [];
 
 /* ---- Formulaire de partage (membre connecté) ----------------------- */
 if ($membre && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST' && ($_POST['form'] ?? '') === 'partage') {
@@ -295,6 +296,30 @@ require __DIR__ . '/inc/header.php';
       <div class="bib-envoi"><button class="bouton" type="submit">Enregistrer mes coordonnées</button></div>
       <?php endif; ?>
     </form>
+    </details>
+
+    <!-- Mes documents déposés (visibles par le seul membre et le bureau) -->
+    <details class="bib-partage bib-acc" id="mes-documents-deposes"<?= $ouvert('documents') ? ' open' : '' ?>>
+      <summary><span class="bib-acc__txt"><h2>Mes documents déposés</h2><span class="bib-acc__desc">Licence, certificat médical et pièces de vos dossiers : retrouvez et ouvrez ce que vous avez envoyé.</span></span><svg class="bib-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="bib-acc__corps">
+      <p class="bib-partage__sub">Ces documents sont personnels : seuls vous et le bureau du club pouvez les consulter. Ils ne figurent pas dans la bibliothèque partagée.</p>
+      <?php if (!$mesDocs): ?>
+        <p class="bib-partage__sub">Vous n’avez encore déposé aucun document.</p>
+      <?php else: ?>
+      <div class="bib-mesdocs">
+        <?php foreach ($mesDocs as $md):
+            $perime = $md['validite'] !== null && $md['validite'] < date('Y-m-d'); ?>
+        <a class="bib-doc" href="<?= e($md['lien']) ?>" target="_blank" rel="noopener">
+          <span class="bib-doc__pdf"><?= e(strtoupper($md['ext'] ?: 'DOC')) ?></span>
+          <span class="bib-doc__n"><?= e($md['libelle']) ?>
+            <small class="bib-doc__meta"><?= $md['depose'] ? 'Déposé le ' . e(date('d/m/Y', strtotime($md['depose']))) : '' ?><?php if ($md['validite']): ?><?= $md['depose'] ? ' · ' : '' ?><span class="<?= $perime ? 'bib-doc__perime' : '' ?>"><?= $perime ? 'Expiré le ' : 'Valable jusqu’au ' ?><?= e(date('d/m/Y', strtotime($md['validite']))) ?></span><?php endif; ?></small>
+          </span>
+          <svg class="bib-doc__go" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M9 7h8v8"/></svg>
+        </a>
+        <?php endforeach; ?>
+      </div>
+      <?php endif; ?>
+      </div>
     </details>
 
     <!-- Mise à jour de mes documents -->
