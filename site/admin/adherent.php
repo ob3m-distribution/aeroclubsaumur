@@ -371,7 +371,7 @@ $champ = static function (string $c, string $label, string $type = 'text') use (
 
         <p style="margin:.7rem 0 .2rem;font-weight:600">B / E — Option</p>
         <label style="display:flex;gap:.5rem;padding:.15rem 0"><input type="radio" name="option_cotisation" value=""<?= $optCour === '' ? ' checked' : '' ?>><span>Aucune</span></label>
-        <?php foreach (['opt1', 'opt2', 'opt3', 'opt6', 'opt7', 'opt4', 'opt5'] as $k): ?>
+        <?php foreach (['opt1', 'opt2', 'opt3', 'opt6', 'opt7', 'opt9', 'opt4', 'opt5'] as $k): ?>
           <label style="display:flex;gap:.5rem;padding:.15rem 0"><input type="radio" name="option_cotisation" value="<?= e($k) ?>"<?= $optCour === $k ? ' checked' : '' ?>>
             <span><?= e($optsCot[$k][0]) ?> — <?= e(prix($optsCot[$k][1])) ?></span></label>
         <?php endforeach; ?>

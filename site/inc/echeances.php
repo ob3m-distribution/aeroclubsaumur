@@ -20,7 +20,7 @@ const ECHEANCES_RECAP_EMAIL = 'secretaire-general@saumurairclub.fr';
 /** Fenêtre d'alerte, en jours. */
 const ECHEANCES_JOURS = 30;
 /** Options de cotisation « pilote » : licence et visite médicale attendues. */
-const ECHEANCES_OPTIONS_PILOTE = ['opt1', 'opt2', 'opt3'];
+const ECHEANCES_OPTIONS_PILOTE = ['opt1', 'opt2', 'opt3', 'opt9'];
 
 const ECHEANCES_DOCS = ['licence' => 'Licence', 'medicale' => 'Certificat médical'];
 

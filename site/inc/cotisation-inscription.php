@@ -34,7 +34,7 @@ $options = cotisation_options();
 
         <p class="cotisation__titre">B — Choisissez votre option</p>
         <div class="cotis-options">
-          <?php foreach (['opt1', 'opt2', 'opt3', 'opt6', 'opt7'] as $k): [$lib, $c] = $options[$k]; ?>
+          <?php foreach (['opt1', 'opt2', 'opt3', 'opt6', 'opt7', 'opt9'] as $k): [$lib, $c] = $options[$k]; ?>
             <label class="bon-radio"><input type="radio" name="option_cotisation" value="<?= e($k) ?>"<?= $optCourante === $k ? ' checked' : '' ?>>
               <span><?= e($lib) ?> — <?= e(prix($c)) ?></span></label>
           <?php endforeach; ?>

@@ -133,7 +133,8 @@ function cotisation_membre(): int
  * B et E — options (une seule au choix), dans l'ordre de la fiche 2027.
  * Les clés restent celles des dossiers déjà enregistrés (opt4 = Jeunes
  * Ailes, opt5 = Passeport, opt6 = Membre non pilote, opt7 = Membre Jeunes
- * Ailes / Post BIA, ajouté le 07/10/2026) : seuls les libellés
+ * Ailes / Post BIA, ajouté le 07/10/2026, opt9 = Instructeur actif, ajouté
+ * le 19/12/2026) : seuls les libellés
  * suivent la nouvelle numérotation de la fiche.
  * [clé => [libellé, centimes]].
  */
@@ -146,6 +147,7 @@ function cotisation_options(): array
         'opt3' => ['Option 3 — Pilote de passage (2ᵉ club, licence FFA hors club requise)', tarif('cotis.opt3')],
         'opt6' => ['Option 4 — Membre non pilote', tarif('cotis.opt6')],
         'opt7' => ['Option 5 — Membre Jeunes Ailes / Post BIA', tarif('cotis.opt7')],
+        'opt9' => ['Option 9 — Instructeur actif', tarif('cotis.opt9')],
         'opt4' => ['Option 7 — Licence Jeunes Ailes (programme FFA)', tarif('cotis.opt4')],
         'opt5' => ['Option 8 — Passeport FFA (programme FFA)', tarif('cotis.opt5')],
     ];
