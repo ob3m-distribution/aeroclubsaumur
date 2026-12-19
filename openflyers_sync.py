@@ -396,7 +396,9 @@ def analyser(d, aujourdhui):
     for r in d.get("comptes", []):
         nom = r.get("Nom") or ""
         # Comptes clients/pilotes = classe 411 (les comptes « Nom (login) » existent aussi en 6xx/7xx).
-        if not (r.get("Code_comptable") or "").strip().startswith("411"):
+        # Comptes des pilotes utilisateurs : classe 411 ET un identifiant de connexion « (login) »
+        # (les 411 sans login sont des clients extérieurs, comptés à part par OpenFlyers).
+        if not ((r.get("Code_comptable") or "").strip().startswith("411") and re.search(r"\(.+\)", nom)):
             continue
         solde = nombre(r.get("Credit")) - nombre(r.get("Debit"))
         pilotes_cpt.append({"nom": joli_nom(nom), "solde": solde})
@@ -873,10 +875,7 @@ def rendre(A, genere_le):
               lignes, ["", "num", "num", "", "num", "num", "num", ""]) +
         '<div class="tb-2col"><div><h3 class="tb-h3">Répartition des heures ' + str(an) + '</h3>' +
         svg_anneau([(f["avion"], f["min"]) for f in A["flotte"]], hh(H["n"]).replace(" h", ""), "heures de vol", lambda v: h(v)) +
-        '</div><div><h3 class="tb-h3">Occupation du planning, 14 prochains jours</h3>' +
-        barres_h([(a, o, "") for a, o in sorted(A["occupation"].items(), key=lambda x: -x[1])], lambda v: pct(v, False), COULEURS["or"], 1) +
-        '<p class="tb-note">Heures réservées rapportées à 10 h de vol possibles par jour.</p>' +
-        '<h3 class="tb-h3">Recette par heure de vol</h3>' + (f'<ul class="tb-liste">{rph}</ul>' if rph else '<p class="tb-vide">Pas de compte « heures de vol » par avion.</p>') +
+        '</div><div><h3 class="tb-h3">Recette par heure de vol</h3>' + (f'<ul class="tb-liste">{rph}</ul>' if rph else '<p class="tb-vide">Pas de compte « heures de vol » par avion.</p>') +
         ('<h3 class="tb-h3">Heures cellule</h3><ul class="tb-liste">' + "".join(f"<li><b>{e(n)}</b> : {hh(minutes(v))}</li>" for n, v in A["cellule"] if v) + "</ul>" if A["cellule"] else "") +
         "</div></div>")
     sections.append(("flotte", "Flotte", contenu))
@@ -950,13 +949,8 @@ def rendre(A, genere_le):
         ('<h3 class="tb-h3">Soldes par type de compte</h3>' + table(["Type de compte", "Solde"], [[e(n), euros(v, 2)] for n, v in A["soldes_types"]], ["", "num"]) if A["soldes_types"] else ""))
     sections.append(("finances", "Finances", contenu))
 
-    # ---------------- Planning ----------------
-    lignes = [[r["debut"].strftime("%a %d/%m").replace("Mon", "lun.").replace("Tue", "mar.").replace("Wed", "mer.").replace("Thu", "jeu.").replace("Fri", "ven.").replace("Sat", "sam.").replace("Sun", "dim."),
-               r["debut"].strftime("%H:%M"), f'<b>{e(r["avion"])}</b>', (fr(r["heures"]) + " h") if r["heures"] else "—", e(r["pilote"])]
-              for r in A["reservations"][:60]]
-    contenu = ('<h3 class="tb-h3">Réservations à venir</h3>' +
-               (table(["Jour", "Début", "Avion", "Durée", "Pilote"], lignes, ["", "num", "", "num", ""]) if lignes else '<p class="tb-vide">Aucune réservation à venir.</p>'))
-    sections.append(("planning", "Planning", contenu))
+    # Planning : retiré le 19/12/2026, le rapport 110 ne renvoie que des réservations passées.
+    # Les réservations à venir demanderont un rapport personnalisé (SQL) dans OpenFlyers.
 
     # ---------------- Membres et terrains ----------------
     ages = A["ages"]
@@ -1145,6 +1139,8 @@ def controler(aujourdhui):
     ligne("Heures par pilote, total", "—", h(tot50), "rapport 50 (compte chaque personne à bord ?)")
     pil = next((v for n, v in A["soldes_types"] if "Pilote" in n), None)
     somme = sum(c["solde"] for c in A["comptes_pilotes"])
+    v411 = sum(nombre(r.get("Credit")) - nombre(r.get("Debit")) for r in d["comptes"] if (r.get("Code_comptable") or "").startswith("411"))
+    ligne("Variante : tous les comptes 411", euros(v411, 2), "", "")
     ligne("Solde comptes pilotes", euros(somme, 2) + f" ({len(A['comptes_pilotes'])} comptes)", euros(pil, 2) if pil is not None else "—", "réf : rapport 144")
     ligne("Dû / avances", f"{euros(A['du'])} / {euros(A['avances'])}", "—", "")
     ligne("Membres actifs", fr(A["membres_total"]), f"{len(ref['emails'])} e-mails (rapport 156)", "")
