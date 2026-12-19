@@ -54,9 +54,9 @@ require __DIR__ . '/inc/header.php';
     <?php if (!$autorise): ?>
       <p class="bib-aucun">Cette page est en test auprès du bureau. Elle n’est pas encore ouverte à tous les adhérents.</p>
     <?php elseif ($contenu === null): ?>
-      <p class="bib-aucun">Les données OpenFlyers n’ont pas encore été importées. Elles le sont chaque nuit : revenez demain.</p>
+      <p class="bib-aucun">Les données OpenFlyers n’ont pas encore été importées. Elles le sont plusieurs fois par jour : revenez un peu plus tard.</p>
     <?php else: ?>
-      <p class="bib-aucun" style="margin:0 0 1.75rem">Version de test : dites-nous ce qui vous sert, ce qui manque et ce qui est faux. Les chiffres viennent d’OpenFlyers et sont recalculés chaque nuit.</p>
+      <p class="bib-aucun" style="margin:0 0 1.75rem">Version de test : dites-nous ce qui vous sert, ce qui manque et ce qui est faux. Les chiffres viennent d’OpenFlyers et sont recalculés plusieurs fois par jour.</p>
       <?= $contenu /* fragment produit par openflyers_sync.py, valeurs échappées à la génération */ ?>
     <?php endif; ?>
 

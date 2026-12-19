@@ -1,7 +1,7 @@
 """
 Tableau de bord OpenFlyers (bêta, réservé au bureau).
 
-Appelé chaque nuit par .github/workflows/openflyers-tableau.yml :
+Appelé plusieurs fois par jour par .github/workflows/openflyers-tableau.yml :
   1. lit les rapports utiles de l'API OpenFlyers (lecture seule) ;
   2. les analyse (comparaisons d'une année sur l'autre, projections,
      concentration de l'activité, croisements vols × validités, etc.) ;
@@ -57,7 +57,10 @@ def collecter(aujourdhui):
     d = {}
     for cle, num, p in [
         ("vols_n", 95, base), ("vols_n1", 95, annee(an - 1)), ("vols_n2", 95, annee(an - 2)),
-        ("activites", 62, base), ("avions", 101, base), ("reservations", 110, base),
+        ("activites", 62, base), ("avions", 101, base),
+        # 110 renvoie les réservations entre startDate et endDate : on vise les 30 prochains jours.
+        ("reservations", 110, dict(base, startDate=aujourdhui.isoformat(), endDate=(aujourdhui + dt.timedelta(days=30)).isoformat())),
+        ("heures_annees", 56, base), ("mouvements_base", 121, base),
         ("validites", 155, base), ("heures_profil", 51, base), ("cellule", 173, base),
         ("comptes", 130, base), ("recettes", 131, base), ("encaissements", 132, base),
         ("soldes_types", 144, base), ("membres", 106, base), ("terrains", 118, base),
@@ -220,13 +223,21 @@ def analyser(d, aujourdhui):
     # Par mois
     A["mois"] = {a: [sum(v["min"] for v in vs if v["date"].month == m) for m in range(1, 13)] for a, vs in V.items()}
 
-    # Historique long (rapport 62, minutes)
+    # Historique long : totaux annuels d'OpenFlyers (rapport 56, lignes « Monthly »).
+    # À défaut, rapport 62, dont la durée est en dixièmes de minute (contrôle du 19/12/2026).
     hist = collections.Counter()
-    for r in d.get("activites", []):
-        dd = date_fr(r.get("start_date"))
-        if dd:
-            hist[dd.year] += nombre(r.get("duration"))
+    for r in d.get("heures_annees", []):
+        if (r.get("TYPE") or "").strip() == "Monthly":
+            hist[int(nombre(r.get("YEAR")))] = minutes(r.get("Total"))
+    if not hist:
+        for r in d.get("activites", []):
+            dd = date_fr(r.get("start_date"))
+            if dd:
+                hist[dd.year] += nombre(r.get("duration")) / 10
     A["historique"] = dict(sorted(hist.items()))
+    # Activités saisies mais pas encore validées dans OpenFlyers (rapport 62)
+    A["non_validees"] = sum(1 for r in d.get("activites", [])
+                            if (r.get("validated") or "").strip() == "0" and (date_fr(r.get("start_date")) or dt.datetime(1970, 1, 1)).year == an)
 
     # Tendance : régression linéaire sur les 24 derniers mois complets
     serie = []
@@ -354,7 +365,9 @@ def analyser(d, aujourdhui):
             if dl is None:
                 continue
             jours = (dl.date() - aujourdhui).days
-            if jours <= 60:
+            # Licence fédérale et cotisation expirent toutes le 31/12 : n'alerter qu'une fois expirées.
+            annuelle = t in ("Licence Fédérale", "Cotisation annuelle")
+            if jours < 0 or (not annuelle and jours <= 60):
                 alertes.append({"nom": nom, "type": t, "limite": dl, "jours": jours})
     A["alertes_validites"] = sorted(alertes, key=lambda x: x["jours"])
     # Croisement : vols en commandant de bord (solo) après la limite connue
@@ -382,7 +395,8 @@ def analyser(d, aujourdhui):
     pilotes_cpt = []
     for r in d.get("comptes", []):
         nom = r.get("Nom") or ""
-        if not re.search(r"\(.+\)", nom):
+        # Comptes clients/pilotes = classe 411 (les comptes « Nom (login) » existent aussi en 6xx/7xx).
+        if not (r.get("Code_comptable") or "").strip().startswith("411"):
             continue
         solde = nombre(r.get("Credit")) - nombre(r.get("Debit"))
         pilotes_cpt.append({"nom": joli_nom(nom), "solde": solde})
@@ -439,6 +453,11 @@ def analyser(d, aujourdhui):
         if pid and pid not in pers:
             pers[pid] = r
     ages, sexes, deps, profils = [], collections.Counter(), collections.Counter(), collections.Counter()
+    # Membres actifs : cotisation annuelle non expirée ou au moins un vol dans les 12 derniers mois.
+    cles_actives = {k for k, t in lim.items() if t.get("Cotisation annuelle") and t["Cotisation annuelle"].date() >= aujourdhui}
+    cles_actives |= {cle_nom(v["gauche"]) for v in vn + V[an - 1] if (aujourdhui - v["date"].date()).days <= 365}
+    cles_actives |= {cle_nom(v["droite"]) for v in vn + V[an - 1] if v["droite"] and (aujourdhui - v["date"].date()).days <= 365}
+    pers = {pid: r for pid, r in pers.items() if cle_nom(r.get("Nom complet")) in cles_actives}
     for r in pers.values():
         dn = date_fr(r.get("Date de naissance"))
         if dn and 1920 < dn.year < an:
@@ -463,6 +482,8 @@ def analyser(d, aujourdhui):
     A["nb_terrains"] = len(dest)
     mv = d.get("mouvements", [])
     A["atterrissages_base"] = int(nombre(list(mv[0].values())[-1])) if mv else 0
+    mb = d.get("mouvements_base", [])
+    A["mouvements_base"] = int(nombre(list(mb[0].values())[0])) if mb else 0
     return A
 
 
@@ -799,6 +820,7 @@ def rendre(A, genere_le):
         + ("activité très concentrée)." if A["gini"] > .5 else "activité plutôt bien répartie)."),
         f'<b>{len(A["vols_hors_validite"])} vol(s) en commandant de bord</b> ont eu lieu après la date limite d’une validité du pilote : à vérifier en priorité.' if A["vols_hors_validite"] else "Aucun vol en commandant de bord après expiration d’une visite médicale ou d’une qualification SEP.",
         f'{len(A["inactifs"])} pilote(s) ayant volé depuis début {an-1} n’ont plus volé depuis plus de 90 jours.' if A["inactifs"] else "",
+        f'<b>{fr(A["non_validees"])} vol(s) {an}</b> sont saisis mais pas encore validés dans OpenFlyers (alerte affichée par OpenFlyers au-delà de 30 jours) : à valider pour que la comptabilité soit à jour.' if A.get("non_validees") else "",
     ]
     sections.append(("synthese", "Synthèse",
         f'<div class="tb-kpis">{"".join(s)}</div>' + retenir(points) +
@@ -890,7 +912,7 @@ def rendre(A, genere_le):
             f'<b>{len(A["vols_hors_validite"])} vol(s)</b> en commandant de bord après la date limite d’une visite médicale ou d’une qualification SEP enregistrée dans OpenFlyers. Soit la validité n’a pas été mise à jour, soit le vol n’était pas couvert.' if A["vols_hors_validite"] else "Aucun vol en commandant de bord après expiration d’une validité enregistrée.",
             f'{len(A["experience_recente"])} pilote(s) ont déjà emporté des passagers cette année mais ont fait moins de 3 atterrissages en 90 jours : ils ne peuvent plus emporter de passagers sans vol de remise à niveau.' if A["experience_recente"] else "",
         ]) +
-        '<h3 class="tb-h3">Validités expirées ou expirant dans les 60 jours <span class="tb-h3__s">pilotes ayant volé dans les 12 derniers mois</span></h3>' +
+        '<h3 class="tb-h3">Validités à surveiller <span class="tb-h3__s">pilotes ayant volé dans les 12 derniers mois · visite médicale et SEP : expirées ou dans les 60 jours ; licence et cotisation : seulement une fois expirées</span></h3>' +
         (table(["Pilote", "Validité", "Limite", "État"], av, ["", "", "num", ""]) if av else '<p class="tb-vide">Rien à signaler.</p>') +
         '<h3 class="tb-h3">Vols en commandant de bord après la date limite</h3>' +
         (table(["Pilote", "Date du vol", "Avion", "Validité", "Limite"], hv, ["", "num", "", "", "num"]) if hv else '<p class="tb-vide">Aucun.</p>') +
@@ -900,6 +922,8 @@ def rendre(A, genere_le):
 
     # ---------------- Finances ----------------
     rec_tot = sum(sum(v) for _, v in A["recettes"])
+    # Produits liés au vol seulement (heures, instruction, découverte, baptêmes, packs), hors cotisations, bar, boutique…
+    rec_vol = sum(sum(v) for n, v in A["recettes"] if re.search(r"VOL|BAPTEME|DECOUVERTE|PACKS FORMATION", n.upper()))
     deb = [[e(c["nom"]), f'<span class="tb-neg">{euros(c["solde"], 2)}</span>'] for c in A["debiteurs"][:15]]
     if len(A["debiteurs"]) > 15:
         reste = A["debiteurs"][15:]
@@ -910,7 +934,7 @@ def rendre(A, genere_le):
         kpi("Dû par les pilotes", euros(A["du"]), f'{len(A["debiteurs"])} comptes négatifs', "ko" if A["du"] else "") +
         kpi("Avances des pilotes", euros(A["avances"]), "soldes positifs, déjà encaissés") +
         kpi(f"Produits {an}", euros(rec_tot), "comptes de produits, toutes catégories") +
-        kpi("Recette par heure", euros(rec_tot / (H["n"] / 60)) if H["n"] else "—", "produits ÷ heures de vol") + "</div>" +
+        kpi("Recette vol par heure", euros(rec_vol / (H["n"] / 60)) if H["n"] else "—", "produits des vols ÷ heures de vol") + "</div>" +
         retenir([
             f'Les 5 plus gros débiteurs cumulent <b>{euros(-sum(c["solde"] for c in A["debiteurs"][:5]))}</b>, soit {pct(-sum(c["solde"] for c in A["debiteurs"][:5]) / A["du"], False)} du total dû.' if A["du"] else "",
             f'Premier moyen de paiement : <b>{e(A["encaissements"][0][0])}</b> ({pct(A["encaissements"][0][1] / (sum(x[1] for x in A["encaissements"]) or 1), False)} des encaissements).' if A["encaissements"] else "",
@@ -939,11 +963,11 @@ def rendre(A, genere_le):
     tr_ages = [("< 25 ans", 0, 25), ("25 – 40", 25, 40), ("40 – 55", 40, 55), ("55 – 70", 55, 70), ("≥ 70", 70, 200)]
     contenu = (
         '<div class="tb-kpis">' +
-        kpi("Membres dans OpenFlyers", fr(A["membres_total"]), "fiches distinctes") +
+        kpi("Membres actifs", fr(A["membres_total"]), "cotisation à jour ou vol dans les 12 derniers mois") +
         kpi("Cotisation à jour", fr(A["cotisants"]), "cotisation annuelle non expirée") +
         kpi("Âge moyen", f'{fr(statistics.mean(ages), 0)} ans' if ages else "—", f'médiane {fr(statistics.median(ages), 0)} ans' if ages else "") +
         kpi("Femmes", pct(A["sexes"].get("F", 0) / (sum(A["sexes"].values()) or 1), False), f'{fr(A["sexes"].get("F", 0))} membres') +
-        kpi("Atterrissages à Saumur", fr(A["atterrissages_base"]), f"depuis le 1er janvier {an}") +
+        kpi("Mouvements à Saumur", fr(A["mouvements_base"] or A["atterrissages_base"]), f"décollages et atterrissages depuis le 1er janvier {an}") +
         kpi("Terrains visités", fr(A["nb_terrains"]), f"en {an}") + "</div>" +
         '<div class="tb-2col"><div><h3 class="tb-h3">Âge des membres</h3>' +
         svg_colonnes([(lib, sum(1 for a in ages if lo <= a < hi)) for lib, lo, hi in tr_ages], lambda v: fr(v), COULEURS["n1"]) +
@@ -958,7 +982,7 @@ def rendre(A, genere_le):
                   for k, (i, t, _) in enumerate(sections))
     corps = "".join(f'<section class="tb-panneau" id="tb-{i}" {"" if k == 0 else "hidden"}><h2 class="tb-h2">{e(t)}</h2>{c}</section>'
                     for k, (i, t, c) in enumerate(sections))
-    return (STYLE + f'<div class="tb"><div class="tb-maj">Données OpenFlyers du {genere_le:%d/%m/%Y à %H:%M}, mises à jour chaque nuit.</div>'
+    return (STYLE + f'<div class="tb"><div class="tb-maj">Données OpenFlyers du {genere_le:%d/%m/%Y à %H:%M}, mises à jour plusieurs fois par jour.</div>'
             f'<nav class="tb-onglets" aria-label="Rubriques">{nav}</nav>{corps}</div>' + SCRIPT)
 
 
@@ -1123,11 +1147,14 @@ def controler(aujourdhui):
     somme = sum(c["solde"] for c in A["comptes_pilotes"])
     ligne("Solde comptes pilotes", euros(somme, 2) + f" ({len(A['comptes_pilotes'])} comptes)", euros(pil, 2) if pil is not None else "—", "réf : rapport 144")
     ligne("Dû / avances", f"{euros(A['du'])} / {euros(A['avances'])}", "—", "")
-    ligne("Membres (rapport 106, ID distincts)", fr(A["membres_total"]), f"{len(ref['emails'])} e-mails (rapport 156)", "")
+    ligne("Membres actifs", fr(A["membres_total"]), f"{len(ref['emails'])} e-mails (rapport 156)", "")
     ligne("Cotisation à jour", fr(A["cotisants"]), "—", "")
     ligne("Échéances de validité (rapport 152)", fr(len(A["alertes_validites"])) + " alertes ≤ 60 j", fr(len(ref["echeances"])) + " lignes", "")
     mv = ref["mvt"][0] if ref["mvt"] else {}
-    ligne("Atterrissages à Saumur", fr(A["atterrissages_base"]), str(list(mv.values())[:1]), "réf : rapport 121")
+    ligne("Mouvements à Saumur", fr(A["mouvements_base"]), str(list(mv.values())[:1]), "réf : rapport 121")
+    ligne("Vols non validés (année)", fr(A["non_validees"]), "", "")
+    ligne("Historique (rapport 56)", ", ".join(f"{a}:{hh(v)}" for a, v in A["historique"].items()), "", "")
+    ligne("Réservations à venir (30 j)", fr(len(A["reservations"])), "", "")
 
     # Contrôles internes du rapport 95
     vn = vols(d["vols_n"])

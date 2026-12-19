@@ -6,8 +6,10 @@ name: Tableau de bord OpenFlyers
 
 on:
   schedule:
-    # 3h15 UTC = 4h15 heure de Paris en hiver, 5h15 en été.
-    - cron: "15 3 * * *"
+    # Toutes les 3 heures de 5h à 20h (heure d'hiver ; +1 h en été). GitHub peut
+    # décaler un passage planifié de plusieurs heures : le tableau affiche l'heure
+    # réelle de sa dernière mise à jour.
+    - cron: "7 4,7,10,13,16,19 * * *"
   workflow_dispatch:
     inputs:
       mode:
