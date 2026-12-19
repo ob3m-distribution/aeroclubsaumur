@@ -15,6 +15,10 @@
     if (cell && cell.dataset && cell.dataset.valeurs !== undefined) {
       return cell.dataset.valeurs.split('|').filter(Boolean).join(', ');
     }
+    if (cell && cell.querySelector('.mc-plus')) {   // bouton « Voir tout » (admin-mobile.js) : hors tri/filtre
+      cell = cell.cloneNode(true);
+      [].forEach.call(cell.querySelectorAll('.mc-plus'), function (b) { b.remove(); });
+    }
     return (cell ? cell.textContent : '').replace(/\s+/g, ' ').trim();
   }
   /** Valeurs de filtre d'une cellule (plusieurs si data-valeurs). */

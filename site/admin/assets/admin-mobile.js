@@ -6,7 +6,14 @@
      résumé = cellules contenant une pastille .etat.
    - Le tiroir DÉPLACE les vrais éléments des cellules (formulaires, cases,
      boutons) puis les remet en place à la fermeture : rien n'est dupliqué.
-   - Sur ordinateur, rien ne change (CSS limité à max-width:760px). */
+   - Sur ordinateur, le tableau reste un tableau. S'il est trop large pour
+     son cadre, les colonnes secondaires sont repliées (de droite à gauche, ou
+     selon <th data-prio="N"> : N le plus grand replié en premier ; la colonne
+     titre, la case de sélection et une colonne d'actions sans titre restent
+     toujours visibles) et un bouton « Voir tout » ouvre le même tiroir, en
+     panneau latéral. Une matrice trop large passe en cartes.
+   - Classes posées par ce script sur .tableau : mc-cartes (vue cartes),
+     mc-repli (colonnes repliées). Sans JS : simple défilement horizontal. */
 (function () {
   'use strict';
   var mq = window.matchMedia('(max-width: 760px)');
@@ -55,6 +62,14 @@
         tr.cells[0].appendChild(pastille);
         compter(tr);
       }
+      if (!matrice && t >= 0 && tr.cells[t]) {
+        var plus = document.createElement('button');
+        plus.type = 'button';
+        plus.className = 'mc-plus';
+        plus.textContent = 'Voir tout';
+        plus.setAttribute('aria-label', 'Voir toutes les informations de la ligne');
+        tr.cells[t].appendChild(plus);
+      }
       var bouton = document.createElement('button');
       bouton.type = 'button';
       bouton.className = 'mc-ouvrir';
@@ -63,10 +78,10 @@
     });
     if (matrice) barreGroupee(wrap, table, ths);
     wrap.addEventListener('click', function (ev) {
-      if (!mq.matches) return;
+      if (!wrap.classList.contains('mc-cartes') && !ev.target.closest('.mc-plus')) return;
       var tr = ev.target.closest('tr');
       if (!tr || !wrap.contains(tr) || tr.parentNode.tagName !== 'TBODY') return;
-      if (ev.target.closest('a, input, select, textarea, label') && !ev.target.closest('.mc-ouvrir')) return;
+      if (ev.target.closest('a, input, select, textarea, label, button') && !ev.target.closest('.mc-ouvrir, .mc-plus')) return;
       ouvrir(tr, wrap);
     });
   }
@@ -177,12 +192,68 @@
     compter(c.tr);
     c.fond.remove();
     document.documentElement.classList.remove('mc-verrou');
+    var w = c.tr.closest('.tableau');
+    if (w) ajuster(w);
   }
 
+  /* Choisit la présentation d'un tableau selon la place disponible. */
+  function ajuster(wrap) {
+    var table = wrap.querySelector('table');
+    if (!table || !table.tHead || !wrap.classList.contains('mc')) return;
+    if (courant && wrap.contains(courant.tr)) return;   // tiroir ouvert : on ne touche à rien
+    var matrice = wrap.classList.contains('tableau--matrice');
+    [].forEach.call(table.querySelectorAll('.mc-masque'), function (el) { el.classList.remove('mc-masque'); });
+    wrap.classList.remove('mc-repli', 'mc-cartes');
+    if (mq.matches) { wrap.classList.add('mc-cartes'); return; }
+    if (!wrap.clientWidth) return;                        // tableau caché (onglet…)
+    function deborde() { return Math.max(table.offsetWidth, wrap.scrollWidth) > wrap.clientWidth + 1; }
+    if (!deborde()) return;
+    if (matrice) { wrap.classList.add('mc-cartes'); return; }
+
+    var ths = [].slice.call(table.tHead.rows[0].cells), n = ths.length;
+    var ligne = table.tBodies[0] && table.tBodies[0].rows[0];
+    function role(i) {
+      var td = ligne && ligne.cells[i];
+      if (ths[i].classList.contains('col-case') || (td && (td.classList.contains('mc-case') || td.classList.contains('mc-titre')))) return 'fixe';
+      if (i === n - 1 && !libelle(ths[i])) return 'fixe';    // colonne d'actions
+      return ths[i].getAttribute('data-mc') === 'resume' ? 'resume' : 'second';
+    }
+    var ordre = [];
+    for (var i = n - 1; i >= 0; i--) { var r = role(i); if (r !== 'fixe') ordre.push({ i: i, r: r, p: parseFloat(ths[i].getAttribute('data-prio')) || 0 }); }
+    ordre.sort(function (a, b) {
+      if (a.r !== b.r) return a.r === 'second' ? -1 : 1;    // résumé replié en dernier
+      if (a.p !== b.p) return b.p - a.p;
+      return b.i - a.i;                                    // de droite à gauche
+    });
+    wrap.classList.add('mc-repli');
+    function masquer(col, etat) {
+      ths[col].classList.toggle('mc-masque', etat);
+      [].forEach.call(table.tBodies[0].rows, function (tr) { if (tr.cells[col]) tr.cells[col].classList.toggle('mc-masque', etat); });
+    }
+    var caches = [];
+    for (var k = 0; k < ordre.length && deborde(); k++) { masquer(ordre[k].i, true); caches.push(ordre[k].i); }
+    // Une colonne repliée plus tôt (plus étroite) tient peut-être à nouveau : on la réaffiche.
+    for (var j = caches.length - 2; j >= 0 && !deborde(); j--) {
+      masquer(caches[j], false);
+      if (deborde()) masquer(caches[j], true);
+    }
+    if (deborde()) {                                       // même replié, trop large : cartes
+      [].forEach.call(table.querySelectorAll('.mc-masque'), function (el) { el.classList.remove('mc-masque'); });
+      wrap.classList.remove('mc-repli');
+      wrap.classList.add('mc-cartes');
+    }
+  }
+  function toutAjuster() { [].forEach.call(document.querySelectorAll('.tableau.mc'), ajuster); }
+
   document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') fermer(); });
-  mq.addEventListener && mq.addEventListener('change', function () { if (!mq.matches) fermer(); });
+  var minuterie = null;
+  window.addEventListener('resize', function () { clearTimeout(minuterie); minuterie = setTimeout(toutAjuster, 120); });
+  mq.addEventListener && mq.addEventListener('change', function () { fermer(); toutAjuster(); });
   function init() {
     [].forEach.call(document.querySelectorAll('.tableau--cartes, .tableau--matrice'), preparer);
+    toutAjuster();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(toutAjuster);
+    window.addEventListener('load', toutAjuster);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

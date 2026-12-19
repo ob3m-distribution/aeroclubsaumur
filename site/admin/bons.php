@@ -95,15 +95,15 @@ require __DIR__ . '/inc/entete.php';
       <table>
         <thead>
           <tr>
-            <th>Date paiement</th>
+            <th data-prio="2">Date paiement</th>
             <th data-mc="titre">Nom</th>
             <th data-mc="resume">Prénom</th>
             <th data-mc="resume">N° de bon</th>
-            <th>Vol</th>
-            <th>Date de réalisation</th>
-            <th>Pilote</th>
-            <th>Offert à</th>
-            <th>Fin de validité</th>
+            <th data-prio="3">Vol</th>
+            <th data-prio="1">Date de réalisation</th>
+            <th data-prio="1">Pilote</th>
+            <th data-prio="4">Offert à</th>
+            <th data-prio="5">Fin de validité</th>
             <th data-mc="resume">Statut</th>
             <?php if ($peutGerer): ?><th></th><?php endif; ?>
           </tr>

@@ -393,9 +393,9 @@ $ajour = static function (?string $date) use ($fin): string {
           <tr>
             <?php if ($peutEnvoyer): ?><th class="col-case"><input type="checkbox" id="case-toutes" aria-label="Sélectionner tous les adhérents affichés"></th><?php endif; ?>
             <th>Membre</th>
-            <th>Cotisation</th>
-            <th>Licence</th>
-            <th>Visite médicale</th>
+            <th data-prio="1">Cotisation</th>
+            <th data-prio="3">Licence</th>
+            <th data-prio="3">Visite médicale</th>
             <th>Validation</th>
             <th></th>
           </tr>
@@ -446,7 +446,7 @@ $ajour = static function (?string $date) use ($fin): string {
                 </select>
               <?php endif; ?>
             </td>
-            <td class="nombre" style="white-space:nowrap">
+            <td class="col-actions">
               <?php if ($ecriture): ?>
               <button type="submit" <?= $ff ?> class="btn btn--petit">Enregistrer</button>
               <?php endif; ?>
