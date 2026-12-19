@@ -45,6 +45,7 @@ const TARIFS = [
     'cotis.opt2'           => ['inscription', 'B — Option 2 : Pilote −25 ans', 11000, ''],
     'cotis.opt3'           => ['inscription', 'B — Option 3 : Pilote de passage (2ᵉ club)', 11000, ''],
     'cotis.opt6'           => ['inscription', 'B — Option 4 : Membre non pilote', 0, ''],
+    'cotis.opt9'           => ['inscription', 'B — Option 9 : Instructeur actif', 0, ''],
     'cotis.opt7'           => ['inscription', 'B — Option 5 : Membre Jeunes Ailes / Post BIA', 4500, ''],
     'cotis.caution_badge'  => ['inscription', 'B — Option 6 : Caution badge + clef', 5500, ''],
     'cotis.info_pilote'    => ['inscription', 'C — Info Pilote (papier)', 4900, ''],
