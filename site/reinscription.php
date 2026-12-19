@@ -236,10 +236,7 @@ require __DIR__ . '/inc/header.php';
           <div class="champ"><label for="ppl_num">PPL n°</label><input type="text" id="ppl_num" name="ppl_num" value="<?= $val('ppl_num') ?>" maxlength="60"></div>
           <div class="champ"><label for="ppl_date">Date d’obtention PPL</label><input type="date" id="ppl_date" name="ppl_date" value="<?= $val('ppl_date') ?>"></div>
         </div>
-        <div class="champs champs--duo">
-          <div class="champ"><label for="validite_licence">Validité licence</label><input type="date" id="validite_licence" name="validite_licence" value="<?= $val('validite_licence') ?>"></div>
-          <div class="champ"><label for="validite_sep">Validité SEP</label><input type="date" id="validite_sep" name="validite_sep" value="<?= $val('validite_sep') ?>"></div>
-        </div>
+        <div class="champ"><label for="validite_sep">Validité SEP</label><input type="date" id="validite_sep" name="validite_sep" value="<?= $val('validite_sep') ?>"></div>
         <div class="champ"><label for="autres_qualifs">Autres qualifications</label><input type="text" id="autres_qualifs" name="autres_qualifs" value="<?= $val('autres_qualifs') ?>" maxlength="255"></div>
         <div class="champs champs--duo">
           <div class="champ"><label for="validite_visite_medicale">Validité visite médicale</label><input type="date" id="validite_visite_medicale" name="validite_visite_medicale" value="<?= $val('validite_visite_medicale') ?>"></div>

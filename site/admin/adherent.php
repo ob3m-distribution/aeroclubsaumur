@@ -321,7 +321,7 @@ $champ = static function (string $c, string $label, string $type = 'text') use (
         <h2>Titres aéronautiques</h2>
         <div class="champs champs--duo"><?= $champ('lapl_num', 'LAPL n°') . $champ('lapl_date', 'Obtention LAPL', 'date') ?></div>
         <div class="champs champs--duo"><?= $champ('ppl_num', 'PPL n°') . $champ('ppl_date', 'Obtention PPL', 'date') ?></div>
-        <div class="champs champs--duo"><?= $champ('validite_licence', 'Validité licence', 'date') . $champ('validite_sep', 'Validité SEP', 'date') ?></div>
+        <?= $champ('validite_sep', 'Validité SEP', 'date') ?>
         <?= $champ('autres_qualifs', 'Autres qualifications') ?>
         <div class="champs champs--duo"><?= $champ('validite_visite_medicale', 'Validité visite médicale', 'date') . $champ('num_ffa', 'N° FFA') ?></div>
       </div>
